@@ -1,0 +1,20 @@
+__pycache__/
+*.py[cod]
+.DS_Store
+dist/
+.commander/
+.venv/
+
+# Machine-local data and installation artifacts
+.env
+.env.*
+.dev.vars*
+*.log
+*.jsonl
+*.pem
+*.key
+*.p12
+*.pfx
+.commander-init-*/
+.commander-stage-*/
+.agents/

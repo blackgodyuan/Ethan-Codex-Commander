@@ -1,0 +1,4 @@
+interface:
+  display_name: "Codex Commander"
+  short_description: "启用主控模式，协调六岗会话、任务拆分、交接、验收与归档"
+  default_prompt: "使用 $codex-commander 启用主控模式，先核对当前项目状态和可用能力。"

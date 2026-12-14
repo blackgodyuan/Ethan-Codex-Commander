@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "handoff_percent": 80,
+  "controller_compactions": 3,
+  "roles": {
+    "CTRL": "项目主控",
+    "PM": "产品经理",
+    "FE": "前端工程师",
+    "BE": "后端工程师",
+    "QA": "测试工程师",
+    "REV": "代码审核员",
+    "OPS": "运维工程师"
+  }
+}
