@@ -5,8 +5,9 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parent
 TOP = ["README.md", ".gitignore", "commander.py", "package.py",
-       "commander-playground/README.md", "tests/test_checks.py", "tests/test_workspace.py"]
-SKILL = ["SKILL.md", "agents/openai.yaml", "scripts/checks.py", "scripts/workspace.py",
+       "commander-playground/README.md", "tests/test_checks.py", "tests/test_workspace.py",
+       "tests/test_management.py"]
+SKILL = ["SKILL.md", "agents/openai.yaml", "scripts/checks.py", "scripts/workspace.py", "scripts/manage.py",
          "references/workflow.md", "references/continuity.md", "references/archiving.md",
          "assets/controller-state.md", "assets/roster.md", "assets/overview.md",
          "assets/decisions.md", "assets/settings.json", "assets/run.md", "assets/handoff.md",
@@ -18,7 +19,7 @@ def build():
     if out.is_symlink():
         raise ValueError("dist must be a project directory")
     out.mkdir(exist_ok=True)
-    result = out / "codex-commander-0.1.0.zip"
+    result = out / "codex-commander-0.2.0.zip"
     if result.is_symlink():
         raise ValueError("refusing linked output")
     files = TOP + ["skills/codex-commander/" + name for name in SKILL]

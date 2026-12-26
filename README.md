@@ -1,36 +1,65 @@
 # Ethan Codex Commander
 
-用一句 **「启用主控模式」**，让 Codex 先拆解需求，再按确认的清单协调产品、前端、后端、测试、审核和运维。简单任务可以不建分支，复杂任务按需启用角色。你能在本地查看分工、交接、验收证据和待办。
+**v0.2.0 预览版** · 项目级 Codex Skill · Python 3.9+ 标准库 · 已在 macOS 验证
 
-**v0.1.0 预览版** · 项目级 Skill · Python 3.9+ 标准库 · 已在 macOS 验证
-
-[交给 Codex 安装](#交给-codex-安装) · [交给 Codex 卸载](#交给-codex-卸载) · [独立试用](#独立试用) · [接入自己的项目](#接入自己的项目) · [隐私与权限](#隐私与权限) · [升级与卸载](#升级与卸载)
+在 Codex 中打开**你要使用的项目根目录**，发送一句话。安装时由 Codex 获取框架、检查项目、写入启动入口、初始化空白记录并验证。卸载时使用项目自带的卸载程序，原下载目录已删除也能用。
 
 ## 交给 Codex 安装
 
-第一次使用建议先在一个空白项目中试用。用 Codex 打开**要接入的项目根目录**，把下面这段话发给它。
+```text
+帮我把 https://github.com/blackgodyuan/Ethan-Codex-Commander 按 README 安装到当前项目并初始化。
+```
 
-> 请从 https://github.com/blackgodyuan/Ethan-Codex-Commander 获取项目级 Skill。把源码放在当前项目之外的独立目录，先阅读 README.md 和 commander.py，检查 Python 版本、目标路径与现有规则。只预览本项目安装，告诉我将修改哪些文件。等我确认后再执行安装并运行 doctor。保留已有 AGENTS.md，不修改全局配置，不提交、不推送、不创建角色会话。若发现现有主控规则或冲突，请停止并说明。
+看到 `installation: verified`、`state: ready`、`offline_uninstall: true` 后，在**同一项目新建会话**，发送以下内容。
 
-安装成功后，在**目标项目**新建会话，发送以下内容。
+```text
+启用主控模式
+```
 
-> 启用主控模式。请核实当前项目、在任主控和实际可用的会话工具。我的需求是为 README 增加一个首次使用示例。请把初始化和任务拆分放进同一份清单，等我确认后再执行。只做本地验收。
-
-首次启动应先看到涉及的路径、任务负责人、可用能力、验收条件和待确认事项。确认后才创建本项目的运行记录。工具权限不足时，主控应说明需要人工完成哪些步骤。
+主控先核实项目和会话能力。你也可以把启动语和需求一起发出，例如「启用主控模式，先给我一份补充 README 示例的拆分清单，等我确认后再执行」。安装不会预建角色会话或继承业务授权。
 
 ## 交给 Codex 卸载
 
-先等当前任务停止写入。用 Codex 打开**要卸载的项目根目录**，新建会话，复制下面这段话即可。
+先结束项目内的在途写入，在已安装项目的会话里发送以下内容。
 
-> 请只卸载当前项目的 Codex Commander。优先使用安装时的源码目录。如果源码已丢失，请从 https://github.com/blackgodyuan/Ethan-Codex-Commander 获取匹配版本，放在项目外。先核对项目路径和安装清单，在源码目录运行 `python3 -B commander.py uninstall --project "目标项目根目录的绝对路径"` 预览，列出将移除和保留的内容，等我确认后再加 `--apply` 执行。
->
-> 请保留 `AGENTS.md` 中的其他规则和 `.commander/` 下的全部记录。不修改全局配置或其他项目，不删除或归档会话，不提交或推送。如果发现手动修改或安装信息不一致，停止并说明，避免强制删除。完成后请核实启动段和项目级 Skill 已移除，并汇报保留项。
+```text
+卸载主控模式
+```
 
-卸载后，新建会话即可按项目原有规则继续工作。如果安装器曾新建 `AGENTS.md`，且文件里只有它添加的启动段，卸载时会一并移除该文件。也可以[在终端手动卸载](#升级与卸载)。
+v0.2.0 起支持离线卸载。它只移除项目级 Skill 和 `AGENTS.md` 中由本工具添加的规则段。原有规则、后来追加的文字、`.commander/` 记录和聊天都保留。如果 `AGENTS.md` 是安装器新建的且已无其他内容，卸载时会移除该文件。卸载后在新会话里继续普通开发。
+
+| 在当前项目发送 | 行为 |
+| --- | --- |
+| 检查主控模式 | 只读检查版本、文件完整性和本地记录状态 |
+| 更新主控模式 | 获取新版本，核对后更新受管理文件，保留本地配置与历史 |
+| 只预览卸载主控模式，不执行 | 列出拟移除的内容，不写入项目 |
+
+**已有 v0.1.0 的用户**可以发送「请按 https://github.com/blackgodyuan/Ethan-Codex-Commander 的 README 将当前项目的主控模式升级到最新版」。升级会替换旧的托管启动段，同时安装离线卸载程序。若只想移除旧版，按[旧版卸载](#旧版卸载)操作。
+
+一句话操作依靠 Codex 读取安装说明或项目入口。首次安装和在线更新需要访问仓库。客户端可能要求批准网络或文件操作。目标不明确、已有规则冲突或文件被手动改动时会停下说明。不会修改全局配置。
+
+[独立试用](#独立试用) · [给 Codex 的执行说明](#给-codex-的执行说明) · [接入自己的项目](#接入自己的项目) · [隐私与权限](#隐私与权限) · [升级与卸载](#升级与卸载)
+
+## 给 Codex 的执行说明
+
+仅当用户本人明确要求安装、更新或卸载时执行对应操作。阅读、提问、引用示例或否定句不授权写入。无需用户填写本机路径。只处理用户指定的当前项目，不要提交、推送、建会话或接管业务。
+
+1. 确认当前会话所属的实际目标项目根目录。Git 项目使用仓库根。先检查 Python 版本、项目规范、原有改动和是否有冲突或其他写入。多项目或目标不明确时先核实。不要以下载目录代替用户的项目。
+2. **全新安装或更新**时，从本仓库取得源码并放在项目外的独立临时目录。可用 Git 或下载主分支 ZIP。检查来源和脚本，进入目标项目根目录，将 `SRC` 设为包含 `commander.py` 的实际源码目录的绝对路径。以下为首次安装的完整示例，在目标项目中运行，保持同一个终端上下文。
+
+```sh
+SRC="$(mktemp -d)" &&
+  git clone --depth 1 https://github.com/blackgodyuan/Ethan-Codex-Commander.git "$SRC" &&
+  python3 -I -B "$SRC/commander.py" install --init --apply
+```
+
+3. 已经取得源码时直接执行最后一条命令。明确请求**更新**时改用 `python3 -I -B "$SRC/commander.py" install --upgrade --init --apply`。普通安装发现版本差异时不要强制升级。
+4. 明确请求**卸载**时跳过获取源码和安装，在目标根目录执行 `python3 -I -B .agents/skills/codex-commander/scripts/manage.py uninstall --apply`。明确请求**检查**时执行 `python3 -I -B .agents/skills/codex-commander/scripts/workspace.py doctor --project .`。只有 v0.1.0 需要外部卸载器。
+5. 明确操作且范围清楚时直接完成检查、执行与结果核验。用户只要求预览时去掉 `--apply`。核对命令退出状态和回读结果，报告实际变更与保留项。出错先停止并说明原因，禁止绕过校验手动删除。
 
 ## 独立试用
 
-适合想先看效果、暂时不动现有代码的人。以下命令使用 macOS 或 Linux 风格的终端。请在现有业务仓库之外的可写目录运行。Windows 环境尚未验证。
+首次试用可以创建一个独立的练习项目。以下命令使用 macOS 或 Linux 风格的终端，Windows 尚未验证。从现有业务仓库之外的可写目录开始，在同一个终端中运行。
 
 ### 1. 获取源码
 
@@ -40,46 +69,44 @@ cd Ethan-Codex-Commander
 python3 --version
 ```
 
-也可[下载主分支 ZIP](https://github.com/blackgodyuan/Ethan-Codex-Commander/archive/refs/heads/main.zip)，解压后进入包含 `commander.py` 的目录。下载 ZIP 无需安装 Git。以下步骤请在同一个终端窗口执行。
+也可[下载主分支 ZIP](https://github.com/blackgodyuan/Ethan-Codex-Commander/archive/refs/heads/main.zip)，解压后进入含 `commander.py` 的目录。
 
 ### 2. 创建练习项目并预览
 
-仓库里的 [commander-playground](commander-playground/README.md) 提供一份练习文档。下面的命令会将它复制到源码旁边的新目录。请记下打印出来的项目路径。
+下面的命令会把[练习文档](commander-playground/README.md)复制到源码旁边的新目录。记下打印的项目路径。
 
 ```sh
 PROJECT="$(mktemp -d ../commander-demo.XXXXXXXX)" &&
   cp commander-playground/README.md "$PROJECT/README.md" &&
   (cd "$PROJECT" && pwd) &&
-  python3 -B commander.py install --project "$PROJECT"
+  python3 -I -B commander.py install --project "$PROJECT" --init
 ```
-
-核对预览中的路径。安装器会向目标项目的 `AGENTS.md` 追加启动段，并写入 `.agents/skills/codex-commander/`。如果创建目录或预览失败，请先查明原因。
 
 ### 3. 安装并检查
 
 ```sh
-python3 -B commander.py install --project "$PROJECT" --apply
-python3 -B "$PROJECT/.agents/skills/codex-commander/scripts/workspace.py" doctor --project "$PROJECT"
+python3 -I -B commander.py install --project "$PROJECT" --init --apply
 ```
 
-输出中的 `installation` 为 `verified` 表示文件校验通过。首次看到 `state` 为 `uninitialized` 属于正常结果。用 Codex 打开第 2 步打印的练习目录，新建会话并发送「启用主控模式」。可直接使用练习文档里的任务。
+打开第 2 步打印的练习目录，新建 Codex 会话，发送「启用主控模式」。可直接使用练习文档里的任务。
 
-| 检查结果 | 含义 |
+| 结果 | 含义 |
 | --- | --- |
-| `uninitialized` | 已安装，等待确认初始化 |
+| `verified` | 安装清单、项目入口和 Skill 文件已核实 |
 | `ready` | 本地记录已初始化，仍需核实调度权 |
-| `unverified` | 本地脚本无法验证相应客户端能力，需在会话中核对 |
+| `unchecked` / `uninitialized` | 手动安装省略了 `--init` 时，安装器未检查状态，doctor 可报告尚未初始化。用上面的命令补齐 |
+| `unverified` | 脚本无法验证桌面端会话工具，需在会话中核实 |
 
 ## 接入自己的项目
 
-在框架源码目录运行。把示例路径换成**已经存在的目标项目**，可使用绝对路径。Git 项目选择仓库根目录。源码与目标目录应相互独立，避免嵌套。
+在框架目录将 `PROJECT` 设为目标项目根目录。源码和目标必须是相互独立的目录。安装、升级和卸载默认只预览，加 `--apply` 才写入。
 
 ```sh
 PROJECT="../my-project"
-python3 -B commander.py install --project "$PROJECT"
+python3 -I -B commander.py install --project "$PROJECT" --init --apply
 ```
 
-确认目录、文件和现有规则后，执行[安装并检查](#3-安装并检查)中的两条命令。对相同版本重复安装会提示「无需变更」。已安装项目各自保存配置和会话身份。团队若把入口和 Skill 一起提交到业务仓库，其他成员获取后请先运行 doctor，分别初始化本地记录。
+同版本重复执行会保留历史和配置。团队成员如果已经从业务仓库获得受管理的 Skill 和启动段，可在目标根目录直接运行 `python3 -I -B .agents/skills/codex-commander/scripts/workspace.py init --project . --apply` 初始化各自的空白记录。
 
 ## 主控怎样工作
 
@@ -119,20 +146,31 @@ python3 -B commander.py install --project "$PROJECT"
 
 ## 升级与卸载
 
-先结束在途写入。在新版本的源码目录重新设置 `PROJECT`，指向原目标项目。先看不带 `--apply` 的预览，确认后再执行下一条。
+### 升级
 
-**升级**仅更新受管理的 Skill 文件，保留项目运行记录。
+在新版本源码目录中指定原项目路径，先结束在途写入。原有 v0.1.0 安装也可以直接升级。
 
 ```sh
-python3 -B commander.py install --upgrade --project "$PROJECT"
-python3 -B commander.py install --upgrade --project "$PROJECT" --apply
+PROJECT="../my-project"
+python3 -I -B commander.py install --upgrade --init --project "$PROJECT" --apply
 ```
 
-**卸载**移除托管启动段和 Skill，保留原有项目规则及 `.commander/`。卸载不会删除或归档任何会话。
+### 离线卸载
+
+在**已安装项目根目录**运行。第一行只预览，第二行执行并回读，无需仓库或网络。
 
 ```sh
-python3 -B commander.py uninstall --project "$PROJECT"
-python3 -B commander.py uninstall --project "$PROJECT" --apply
+python3 -I -B .agents/skills/codex-commander/scripts/manage.py uninstall
+python3 -I -B .agents/skills/codex-commander/scripts/manage.py uninstall --apply
+```
+
+### 旧版卸载
+
+v0.1.0 没有内置卸载程序。可发送「请用 https://github.com/blackgodyuan/Ethan-Codex-Commander 的最新版安装器卸载当前项目的旧版主控模式，保留记录」。也可在框架源码目录运行以下命令。
+
+```sh
+PROJECT="../my-project"
+python3 -I -B commander.py uninstall --project "$PROJECT" --apply
 ```
 
 ## 常见问题
@@ -155,4 +193,4 @@ python3 -B -m unittest discover -s tests -v
 python3 -B package.py
 ```
 
-测试使用临时项目和合成日志，覆盖安装、升级、卸载、项目隔离、阈值计算与归档判断。真实客户端的派单、自然压缩、并发重入和归档仍需在独立项目中验证。打包器按固定文件清单生成 `dist/codex-commander-0.1.0.zip` 并输出 SHA-256。
+测试使用临时项目和合成日志，覆盖安装、升级、卸载、项目隔离、阈值计算与归档判断。真实客户端的派单、自然压缩、并发重入和归档仍需在独立项目中验证。打包器按固定文件清单生成 `dist/codex-commander-0.2.0.zip` 并输出 SHA-256。

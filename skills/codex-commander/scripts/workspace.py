@@ -1,6 +1,5 @@
 """Initialize only the project that owns this installation. Never enumerates chats."""
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import sys
@@ -8,6 +7,10 @@ from tempfile import TemporaryDirectory
 import uuid
 
 HERE = Path(__file__).resolve().parents[1]
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(HERE / "scripts"))
+from manage import REL, VERSION, project_dir, snapshot
+
 DOCS = ("controller-state.md", "roster.md", "overview.md", "decisions.md")
 DIRS = ("runs", "handoffs", "product")
 ROLES = ("CTRL", "PM", "FE", "BE", "QA", "REV", "OPS")
@@ -19,25 +22,11 @@ def require(ok, why):
 
 
 def verify(project):
-    root = Path(project).expanduser().absolute()
-    require(root.is_dir() and not root.is_symlink(), "项目路径无效")
-    root = root.resolve()
-    dest = root / ".agents/skills/codex-commander"
-    require(dest == HERE and not any(p.is_symlink() for p in (dest, dest.parent, dest.parent.parent)),
-            "必须执行本项目安装的副本")
-    marker = dest / ".commander-install.json"
-    require(marker.is_file() and not marker.is_symlink(), "缺少安装清单")
-    data = json.loads(marker.read_text(encoding="utf-8"))
-    require(isinstance(data, dict) and data.get("schema") == 1, "安装清单异常")
-    hashes = {}
-    for file in dest.rglob("*"):
-        require(not file.is_symlink(), "Skill 包含符号链接")
-        if file.is_file() and file != marker:
-            hashes[file.relative_to(dest).as_posix()] = hashlib.sha256(file.read_bytes()).hexdigest()
-    require(hashes == data.get("files"), "安装内容发生变化，请核实来源")
-    guide = root / "AGENTS.md"
-    require(guide.is_file() and not guide.is_symlink() and not (root / "AGENTS.override.md").exists()
-            and guide.read_bytes().decode("utf-8").count(data["block"]) == 1, "项目入口异常")
+    root = project_dir(project)
+    require(root / REL == HERE, "必须执行本项目安装的副本")
+    require(not (root / "AGENTS.override.md").exists(), "项目入口存在覆盖指令")
+    installation = snapshot(root).manifest
+    require(installation and installation.get("version") == VERSION, "安装版本异常")
     return root
 
 
@@ -90,7 +79,7 @@ def initialize(root):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=["doctor", "init"])
-    parser.add_argument("--project", required=True)
+    parser.add_argument("--project", default=".")
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
     require(not args.apply or args.command == "init", "doctor 只读")
@@ -102,7 +91,8 @@ def main():
             result = status(root)
         else:
             print("只读预览 · 将创建 .commander/，无在任主控，不创建会话")
-    print(json.dumps({"root": str(root), "installation": "verified", "state": result,
+    print(json.dumps({"root": str(root), "version": VERSION, "installation": "verified", "state": result,
+                      "offline_uninstall": True,
                       "desktop_threads": "unverified", "context_logs": "unverified",
                       "archive": "unverified"}, ensure_ascii=False))
 
