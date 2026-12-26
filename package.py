@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parent
 
 TOP = ["CHANGELOG.md", "tests/test_domains.py", "README.md", ".gitignore", "commander.py", "package.py",
        "commander-playground/README.md", "tests/test_checks.py", "tests/test_workspace.py",
-       "tests/test_management.py"]
+       "tests/test_management.py", "tests/test_runtime.py", "tests/test_upgrade.py"]
 
 
 def build():

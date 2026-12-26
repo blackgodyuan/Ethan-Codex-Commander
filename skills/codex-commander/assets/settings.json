@@ -2,6 +2,7 @@
   "schema": 1,
   "handoff_percent": 80,
   "controller_compactions": 3,
+  "role_compactions": {"PM": 2, "FE": 2, "BE": 2, "QA": 1, "REV": 1, "OPS": 1},
   "roles": {
     "CTRL": "项目主控",
     "PM": "产品经理",

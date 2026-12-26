@@ -22,7 +22,8 @@ SKILL = ["SKILL.md", "agents/openai.yaml", "scripts/checks.py", "scripts/workspa
          "assets/controller-state.md", "assets/roster.md", "assets/overview.md",
          "assets/decisions.md", "assets/settings.json", "assets/run.md", "assets/handoff.md",
          "assets/prd.md", "assets/domain-index.md", "assets/domain.md", "assets/preferences.json",
-         "references/domains.md", "scripts/domains.py"]
+         "references/domains.md", "scripts/domains.py", "assets/memory.md", "references/tools.md",
+         "scripts/runtime.py", "scripts/meter.py", "scripts/work.py"]
 
 
 def recovery(root, before):

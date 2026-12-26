@@ -8,7 +8,7 @@ import sys
 from tempfile import TemporaryDirectory
 from typing import NamedTuple, Optional
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 REL = Path(".agents/skills/codex-commander")
 MANIFEST = ".commander-install.json"
 BEGIN = "<!-- codex-commander:begin -->"
@@ -31,7 +31,11 @@ V2 = f"""{BEGIN}
 """
 
 
-ROUTE = V2.replace(END, """- 仅在明确管理 Commander 的领域、战队、角色经验、个人偏好或利用率时，按上述 Skill 的管理流程处理。查看只读。首次成功启用提示一次，默认渐进分析。
+V3 = V2.replace(END, """- 仅在明确管理 Commander 的领域、战队、角色经验、个人偏好或利用率时，按上述 Skill 的管理流程处理。查看只读。首次成功启用提示一次，默认渐进分析。
+""" + END)
+
+
+ROUTE = V3.replace(END, """- 查看本轮 Token、验收差异或任务偏离时按 Skill 的用量与汇报规则，只读核对当前项目证据，不启用调度。
 """ + END)
 
 
@@ -100,7 +104,7 @@ def snapshot(root):
           and hashes == manifest.get("files"), "已安装 Skill 有本地改动，请先备份和核对")
     block = manifest.get("block")
     version = manifest.get("version", "legacy")
-    require_version = {"legacy": LEGACY, "0.2.0": V2, VERSION: ROUTE}
+    require_version = {"legacy": LEGACY, "0.2.0": V2, "0.3.0": V3, VERSION: ROUTE}
     check(isinstance(version, str) and version in require_version
           and (version != "legacy" or "version" not in manifest), "无法核实安装版本，停止覆盖")
     known = [block_for(require_version[version], prefix, nl)

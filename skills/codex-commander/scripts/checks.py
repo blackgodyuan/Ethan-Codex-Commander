@@ -1,6 +1,6 @@
-"""Read-only calculations. Never dispatch, send messages, or archive a thread."""
+"""Read-only by default. Never dispatch, send messages, or archive a thread."""
 import argparse
-from decimal import Decimal
+from hashlib import sha256
 import json
 from pathlib import Path
 import sys
@@ -10,103 +10,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from workspace import require, settings, status, verify
 
 
-def usage(info):
-    total = info["last_token_usage"]["total_tokens"]
-    limit = info["model_context_window"]
-    require(type(total) is int and type(limit) is int and 0 <= total <= limit
-            and limit > 12000, "用量异常")
-    return Decimal(max(0, total - 12000) * 100) / Decimal(limit - 12000)
-
-
-def _window(event):
-    return (event.get("context_window") or {}).get("window_id")
-
-
-def scan(paths, root, thread, role, config):
-    """Scan complete same-ID segments in caller-verified order. No partial resume."""
-    limit = config["handoff_percent"]
-    count_limit = config["controller_compactions"]
-    windows, snapshots, seen = [], [], set()
-    current = None
-    locked = None
-    offset = None
-    try:
-        require(bool(paths) and bool(thread) and role in ("controller", "branch"), "参数不完整")
-        for segment, path in enumerate(paths, 1):
-            require(path.is_file() and not path.is_symlink(), "日志不可用")
-            key = (path.stat().st_dev, path.stat().st_ino)
-            require(key not in seen, "重复日志段")
-            seen.add(key)
-            length = 0
-            with path.open("rb") as source:
-                for line, data in enumerate(source, 1):
-                    offset = [segment, line]
-                    length = line
-                    require(data.endswith(b"\n"), "日志写入中")
-                    event = json.loads(data)
-                    kind, payload = event["type"], event.get("payload") or {}
-                    if line == 1:
-                        require(kind == "session_meta" and payload["id"] == thread
-                                and Path(payload["cwd"]).resolve() == root, "会话或项目不匹配")
-                        require(not payload.get("forked_from_id") and not payload.get("forked_from"),
-                                "分叉历史需人工核实")
-                    else:
-                        require(kind != "session_meta", "日志混入其他会话")
-                    wid = _window(event)
-                    if wid is not None:
-                        require(isinstance(wid, str) and wid, "窗口标识缺失")
-                        if not windows:
-                            require(kind != "compacted", "缺失首窗")
-                            windows.append(wid)
-                        if kind != "compacted":
-                            require(wid == windows[-1], "窗口不连续")
-                    if kind == "compacted":
-                        new = payload["window_id"]
-                        require(windows and isinstance(new, str) and new, "缺失压缩依据")
-                        replay = new == windows[-1]
-                        require(not replay or len(windows) > 1, "首窗标识冲突")
-                        previous = windows[-2] if replay else windows[-1]
-                        number = len(windows) - int(replay)
-                        require(payload.get("previous_window_id", previous) == previous
-                                and payload.get("window_number", number) == number
-                                and payload.get("first_window_id", windows[0]) == windows[0]
-                                and wid in (None, previous, new), "压缩链冲突")
-                        if replay:
-                            continue
-                        require(new not in windows, "窗口重放冲突")
-                        windows.append(new)
-                        current = None
-                        if role == "controller" and number > count_limit and not locked:
-                            locked = {"at": offset, "reason": "extra_compaction"}
-                    elif kind == "event_msg" and payload.get("type") == "token_count":
-                        require(bool(windows), "用量缺失窗口标识")
-                        current = usage(payload["info"])
-                        if current >= limit:
-                            if role == "branch" or len(windows) - 1 >= count_limit:
-                                if not locked:
-                                    locked = {"at": offset, "reason": "threshold"}
-                            elif len(windows) not in snapshots:
-                                snapshots.append(len(windows))
-            require(length > 0, "空日志")
-        require(windows, "缺少窗口")
-    except (KeyError, ValueError, AttributeError, TypeError, OSError, OverflowError):
-        return {"action": "verify", "percent": None, "compactions": None,
-                "check_at": offset, "preserve_prior_lock": True, "observed_lock": locked}
-    if locked:
-        action = "handoff_pending"
-    elif current is None:
-        action = "verify"
-    elif role == "controller":
-        if len(windows) - 1 == count_limit:
-            action = "prepare" if current >= 70 else "continue"
-        else:
-            action = "snapshot" if current >= limit else "continue"
-    else:
-        action = ("current_only" if current >= 70 else "small" if current >= 60
-                  else "medium" if current >= 40 else "prefer")
-    return {"action": action, "compactions": len(windows) - 1, "window": len(windows),
-            "percent": None if current is None else float(round(current, 3)),
-            "snapshots": snapshots, "lock": locked, "last_line": offset}
+from runtime import scan, usage
+from meter import report, rollup
+from work import BUDGETS, memory, next_step, pages, summary
+from workspace import ROLES
 
 
 def decide(candidate, root, instance):
@@ -162,30 +69,67 @@ def main():
     parser = argparse.ArgumentParser()
     task = parser.add_subparsers(dest="action", required=True)
     logs = task.add_parser("usage")
-    logs.add_argument("--thread", required=True)
-    logs.add_argument("--role", required=True, choices=["controller", "branch"])
-    logs.add_argument("files", type=Path, nargs="+")
-    for sub in (logs, task.add_parser("candidate"), task.add_parser("receipt")):
+    logs.add_argument("--role", required=True, choices=["controller", "branch", *ROLES[1:]])
+    logs.add_argument("--policy", action="store_true", help="read verified role facts from stdin")
+    logs.add_argument("--save", action="store_true", help="persist project-local cursor and lock")
+    meter = task.add_parser("meter")
+    meter.add_argument("--start", type=int, default=0)
+    meter.add_argument("--end", type=int)
+    for sub in (logs, meter):
+        sub.add_argument("--thread", required=True)
+        sub.add_argument("files", type=Path, nargs="+")
+    brief = task.add_parser("summary")
+    brief.add_argument("--kind", choices=BUDGETS, required=True)
+    brief.add_argument("--auto", action="store_true", help="pass through short text verbatim")
+    brief.add_argument("--start", type=int, default=1)
+    note = task.add_parser("memory")
+    note.add_argument("--apply", action="store_true")
+    for sub in (logs, meter, brief, note, task.add_parser("next"), task.add_parser("candidate"),
+                task.add_parser("rollup"),
+                task.add_parser("receipt"), task.add_parser("paged-receipt")):
         sub.add_argument("--project", required=True)
     args = parser.parse_args()
     root = verify(args.project)
     require(status(root) == "ready", "先核实项目初始化状态")
     state = root / ".commander"
+    instance = json.loads((state / "identity.json").read_bytes())["instance"]
     if args.action == "usage":
-        result = scan(args.files, root, args.thread, args.role, settings(state / "settings.json"))
+        policy = json.load(sys.stdin) if args.policy else {}
+        cursor = state / "cursors" / (sha256((instance + ":" + args.thread).encode()).hexdigest() + ".json")
+        result = scan(args.files, root, args.thread, args.role, settings(state / "settings.json"),
+                      policy, cursor, args.save)
+    elif args.action == "meter":
+        result = report(args.files, root, args.thread, args.start, args.end)
+    elif args.action == "summary":
+        text = sys.stdin.read()
+        if args.auto and args.start == 1 and len(text.encode()) <= BUDGETS[args.kind]:
+            sys.stdout.write(text)
+            return
+        result = summary(text, args.kind, args.start)
     else:
         data = json.load(sys.stdin)
-        instance = json.loads((state / "identity.json").read_text(encoding="utf-8"))["instance"]
         if args.action == "candidate":
             result = {"advice": decide(data, root, instance)}
         else:
             require(data["root"] == str(root) and data["instance"] == instance, "项目不匹配")
-            result = {"confirmed": receipt(data["id"], data["before"], data["after"])}
+            if args.action == "memory":
+                result = memory(state, instance, data, args.apply)
+            elif args.action == "rollup":
+                result = rollup(data)
+            elif args.action == "next":
+                result = {"advice": next_step(data)}
+            elif args.action == "paged-receipt":
+                old, new = pages(data["before"]), pages(data["after"])
+                result = dict(confirmed=receipt(data["id"], old, new), id=data["id"],
+                              before={k: len(v) for k, v in old.items()},
+                              after={k: len(v) for k, v in new.items()})
+            else:
+                result = {"confirmed": receipt(data["id"], data["before"], data["after"])}
     print(json.dumps(result, ensure_ascii=False))
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, OSError, KeyError, TypeError) as exc:
+    except (ValueError, OSError, KeyError, TypeError, AttributeError, EOFError) as exc:
         sys.exit(f"停止 · {exc}")

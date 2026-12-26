@@ -64,9 +64,9 @@ def change(root, state, command, cfg, original, apply):
             "preferences": preferences(cfg)}
 
 
-def stats(directory, limit):
+def stats(directory, limit, page=1):
     """Read only explicit event lines in run records. No inference from filenames or titles."""
-    require(limit > 0, "轮次应为正数")
+    require(page > 0 and limit > 0, "轮次应为正数")
     records, unclassified = [], []
     for path in sorted(directory.glob("*.md")):
         require(not path.is_symlink() and path.is_file(), "任务记录不是普通文件")
@@ -116,7 +116,10 @@ def stats(directory, limit):
             if kind != "reuse":
                 created.add(actor)
     den = totals["reuse"] + totals["new"]
-    return {"issues": issues, "runs": [r[1] for r in selected], "unclassified_files": unclassified,
+    return {"issues": issues, "runs": [r[1] for r in selected], "unclassified_files": unclassified[10*(page-1):10*page],
+            "unclassified_count": len(unclassified), "unclassified_page": page,
+            "next_page": page + 1 if len(unclassified) > 10*page else None,
+            "classified_count": len(records),
             "totals": totals, "roles": roles, "domains": domains, "created_threads": len(created),
             "reuse_percent": round(100 * totals["reuse"] / den, 2) if den else None}
 
@@ -131,6 +134,7 @@ def main():
             sub.add_argument("--mode", default="A", choices=["A", "B", "C"])
             sub.add_argument("--target", action="append", default=[])
         elif cmd == "stats":
+            sub.add_argument("--page", type=int, default=1)
             sub.add_argument("--last", type=int, default=10)
         elif cmd != "show":
             sub.add_argument("--apply", action="store_true")
@@ -145,7 +149,7 @@ def main():
     elif args.command == "show":
         result = preferences(cfg)
     elif args.command == "stats":
-        result = stats(state / "runs", args.last)
+        result = stats(state / "runs", args.last, args.page)
     elif args.command == "init-index":
         path = state / "domains/index.md"
         missing = not path.exists()

@@ -70,6 +70,9 @@ def validate(data):
                 for n in roster.values()) and len(set(roster.values())) == len(ROLES), "岗位名称应唯一且为单行")
     for name, low, high in (("handoff_percent", 71, 100), ("controller_compactions", 0, 10)):
         require(type(data.get(name)) is int and low <= data[name] <= high, f"配置错误 {name}")
+    limits = data.get("role_compactions", {})
+    require(isinstance(limits, dict) and set(limits) <= set(ROLES[1:])
+            and all(type(n) is int and 0 <= n <= 10 for n in limits.values()), "角色压缩配置异常")
     require(type(data.get("guide_shown", False)) is bool, "引导记录异常")
     preferences(data)
     return data
@@ -94,6 +97,9 @@ def status(root):
             and ident.get("schema") == 1 and uuid.UUID(str(ident.get("instance"))).version == 4,
             "项目记录与本目录不匹配，禁止继承其他项目身份")
     settings(state / "settings.json")
+    for name in ("memory", "cursors"):
+        child = state / name
+        require(not child.is_symlink() and (not child.exists() or child.is_dir()), "记录目录异常")
     folder = state / "domains"
     require(not folder.is_symlink() and (not folder.exists() or folder.is_dir()), "领域目录不安全")
     index = folder / "index.md"

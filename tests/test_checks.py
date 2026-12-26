@@ -50,7 +50,7 @@ class WindowTest(unittest.TestCase):
                   compact(2), tokens(800000, 2), compact(3), tokens(700000, 3)]
         r = self.read(events)
         self.assertEqual(r["snapshots"], [1, 2, 3])
-        self.assertEqual(r["action"], "prepare")
+        self.assertEqual(r["action"], "verify_recovery")
         r = self.read(events + [tokens(800000, 3), compact(4), tokens(0, 4)])
         self.assertEqual(r["lock"]["reason"], "threshold")
         self.assertEqual(r["action"], "handoff_pending")
@@ -64,7 +64,7 @@ class WindowTest(unittest.TestCase):
         result = self.read([tokens(0), compact(1), compact(1), tokens(10000, 1),
                             dict(type="response_item", payload=compact(2))])
         self.assertEqual(result["compactions"], 1)
-        self.assertEqual(result["action"], "continue")
+        self.assertEqual(result["action"], "verify_recovery")
 
     def test_missing_or_corrupt_info_is_unknown(self):
         for events in ([tokens(0), compact(1)], [tokens(0), compact(2)],

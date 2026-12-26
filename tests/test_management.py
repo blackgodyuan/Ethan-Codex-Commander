@@ -57,7 +57,7 @@ class ManagementTest(unittest.TestCase):
         shutil.rmtree(self.source)
         doctor = json.loads(self.routed("检查主控模式", [str(WORKSPACE), "doctor", "--project", "."]))
         self.assertTrue(doctor["offline_uninstall"])
-        self.assertEqual(doctor["version"], "0.3.0")
+        self.assertEqual(doctor["version"], "0.4.0")
         self.assertEqual(doctor["installation"], "verified")
         extra = b"Added later\r\n"
         self.guide.write_bytes(self.guide.read_bytes() + extra)
