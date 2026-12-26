@@ -116,9 +116,11 @@ class ArchiveTest(unittest.TestCase):
             self.assertEqual(decide(dict(self.obj, **update), self.root, "project"), "hold")
 
     def test_temporary_requires_no_remaining_dependencies(self):
-        self.obj.update(kind="temporary", delivered=True, needs_original=False)
+        self.obj.update(kind="temporary", delivered=True, needs_original=False,
+                        domain_locked=False, ongoing_domain_need=False)
         self.assertEqual(decide(self.obj, self.root, "project"), "eligible")
-        for key, flag in (("needs_original", True), ("delivered", False), ("dependencies_clear", False)):
+        for key, flag in (("domain_locked", True), ("ongoing_domain_need", True),
+                          ("domain_locked", None), ("needs_original", True), ("delivered", False), ("dependencies_clear", False)):
             self.assertEqual(decide(dict(self.obj, **{key: flag}), self.root, "project"), "hold")
 
     def test_only_one_transfer(self):

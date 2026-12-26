@@ -1,4 +1,4 @@
 interface:
   display_name: "Codex Commander"
-  short_description: "启用主控模式并协调六岗，支持项目级检查、更新和离线卸载"
+  short_description: "启用主控模式并协调六岗，渐进、完整或指定范围分析领域，支持项目级偏好与离线卸载"
   default_prompt: "使用 $codex-commander 启用主控模式，先核对当前项目状态和可用能力。"

@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from workspace import require, settings, status, verify
 
 
@@ -132,7 +133,9 @@ def decide(candidate, root, instance):
                 or candidate.get("handoff_verified") is not True):
             return "hold"
     elif kind == "temporary":
-        if candidate.get("delivered") is not True or candidate.get("needs_original") is not False:
+        if (candidate.get("delivered") is not True or candidate.get("needs_original") is not False
+                or candidate.get("domain_locked") is not False
+                or candidate.get("ongoing_domain_need") is not False):
             return "hold"
     else:
         return "hold"

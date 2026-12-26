@@ -57,7 +57,7 @@ class ManagementTest(unittest.TestCase):
         shutil.rmtree(self.source)
         doctor = json.loads(self.routed("检查主控模式", [str(WORKSPACE), "doctor", "--project", "."]))
         self.assertTrue(doctor["offline_uninstall"])
-        self.assertEqual(doctor["version"], "0.2.0")
+        self.assertEqual(doctor["version"], "0.3.0")
         self.assertEqual(doctor["installation"], "verified")
         extra = b"Added later\r\n"
         self.guide.write_bytes(self.guide.read_bytes() + extra)
@@ -144,4 +144,28 @@ class ManagementTest(unittest.TestCase):
         before = contents(self.target)
         self.cli(MANAGE, "uninstall", "--apply", ok=False)
         self.assertTrue(self.guide.is_symlink())
+        self.assertEqual(contents(self.target), before)
+
+    def test_corrupt_upgrade_rolls_back_after_staging(self):
+        # Exercise the post-swap rollback even when the source list is complete.
+        self.cli(self.installer, "install", "--apply")
+        before = contents(self.target)
+        src = self.source / "skills/codex-commander"
+        entry = src / "SKILL.md"
+        entry.write_bytes(entry.read_bytes() + b"\nRevised\n")
+        script = self.source / "fault.py"
+        script.write_text("""import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import commander
+def fail(*args):
+    raise ValueError('simulated initialization failure')
+commander.workspace.initialize = fail
+try:
+    commander.main()
+except ValueError as exc:
+    sys.exit(str(exc))
+""")
+        message = self.cli(script, "install", "--upgrade", "--init", "--apply", ok=False)
+        self.assertIn("simulated initialization failure", message)
         self.assertEqual(contents(self.target), before)

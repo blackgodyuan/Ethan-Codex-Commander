@@ -3,6 +3,9 @@ import argparse
 import json
 from pathlib import Path
 import sys
+import shutil
+from tempfile import TemporaryDirectory
+import uuid
 
 SOURCE = Path(__file__).resolve().parent
 BUNDLE = SOURCE / "skills" / "codex-commander"
@@ -12,6 +15,35 @@ sys.path.insert(0, str(BUNDLE / "scripts"))
 from manage import (REL, ROUTE, VERSION, Snapshot, block_for, check, inspect_tree,
                     project_dir, replace, snapshot, uninstall)
 import workspace
+
+
+SKILL = ["SKILL.md", "agents/openai.yaml", "scripts/checks.py", "scripts/workspace.py", "scripts/manage.py",
+         "references/workflow.md", "references/continuity.md", "references/archiving.md",
+         "assets/controller-state.md", "assets/roster.md", "assets/overview.md",
+         "assets/decisions.md", "assets/settings.json", "assets/run.md", "assets/handoff.md",
+         "assets/prd.md", "assets/domain-index.md", "assets/domain.md", "assets/preferences.json",
+         "references/domains.md", "scripts/domains.py"]
+
+
+def recovery(root, before):
+    """Retain exact prior managed files locally. Historical data is never rewritten."""
+    state = root / ".commander"
+    dest = state / "recovery"
+    check(not dest.is_symlink(), "恢复目录不能指向链接")
+    dest.mkdir(mode=0o700, exist_ok=True)
+    with TemporaryDirectory(dir=dest) as tmp:
+        saved = Path(tmp) / "copy"
+        saved.mkdir(mode=0o700)
+        (saved / "AGENTS.md").write_bytes(before.guide)
+        shutil.copytree(root / REL, saved / REL, symlinks=True)
+        for name in ("identity.json", "settings.json"):
+            data = (state / name).read_bytes()
+            (saved / name).write_bytes(data)
+            check((saved / name).read_bytes() == data, "恢复点配置校验失败")
+        check(snapshot(saved) == before, "恢复点文件校验失败")
+        target = dest / uuid.uuid4().hex
+        saved.rename(target)
+        print("旧版入口、Skill 和配置恢复点", target.relative_to(root))
 
 
 def plan(root, before, upgrade):
@@ -27,11 +59,10 @@ def plan(root, before, upgrade):
         had, bare = before.guide is not None, raw
         block = block_for(ROUTE, bool(raw), "\r\n" if "\r\n" in raw else "\n")
         rendered = raw + block
-    check(not any(term in bare for term in ("启用主控模式", "主控协作模式", "$codex-commander", "卸载主控模式")),
+    check(not any(term in bare for term in ("启用主控模式", "主控协作模式", "$codex-commander", "卸载主控模式", "总控会话", "多会话协作")),
           "已有主控入口，请先保留原规则并单独规划迁移")
     files = inspect_tree(BUNDLE)
-    check({"SKILL.md", "agents/openai.yaml", "scripts/workspace.py", "scripts/manage.py"} <= files.keys(),
-          "Skill 源包不完整")
+    check(set(SKILL) == set(files), "Skill 源包与发布清单不一致")
     guide = rendered.encode("utf-8")
     check(len(guide) <= 32768, "合并后超出默认 32 KiB 指令预算，请先精简或单独配置")
     manifest = {"schema": 1, "version": VERSION, "files": files, "block": block, "had_guide": had}
@@ -45,9 +76,9 @@ def install(root, args):
     before = snapshot(root)
     after = plan(root, before, args.upgrade)
     # Do not adopt an unrelated or partial state when installing in one step.
-    fresh = args.init and workspace.status(root) == "uninitialized"
-    if fresh:
-        workspace.settings(BUNDLE / "assets/settings.json")
+    state = workspace.status(root)
+    fresh = args.init and state == "uninitialized"
+    workspace.settings(BUNDLE / "assets/settings.json")
     print("执行" if args.apply else "只读预览", "install", VERSION, root)
     if before != after:
         print("更新" if before.manifest else "安装", REL)
@@ -67,11 +98,17 @@ def install(root, args):
             check(workspace.status(root) == "ready", "初始化后状态异常")
 
     if before != after:
+        if before.manifest and before.manifest.get("version") != VERSION and state == "ready":
+            recovery(root, before)
         replace(root, before, after, source=BUNDLE, finish=finish)
     else:
         check(snapshot(project_dir(root)) == before, "操作期间项目已变化")
         finish()
-    print(json.dumps({"version": VERSION, "installation": "verified",
+    details = {}
+    if args.init:
+        prefs = workspace.preferences(workspace.settings(root / ".commander/settings.json"))
+        details = {"preferences_enabled": prefs["enabled"], "preferences_source": prefs["source"]}
+    print(json.dumps({**details, "version": VERSION, "installation": "verified",
                       "state": "ready" if args.init else "unchecked",
                       "offline_uninstall": True}, ensure_ascii=False))
     print("在目标项目新建会话发送「启用主控模式」。")

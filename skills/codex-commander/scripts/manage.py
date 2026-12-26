@@ -8,7 +8,7 @@ import sys
 from tempfile import TemporaryDirectory
 from typing import NamedTuple, Optional
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 REL = Path(".agents/skills/codex-commander")
 MANIFEST = ".commander-install.json"
 BEGIN = "<!-- codex-commander:begin -->"
@@ -19,7 +19,7 @@ LEGACY = f"""{BEGIN}
 仅当用户明确发出「启用主控模式」或明确要求使用 $codex-commander 时，读取本项目 [.agents/skills/codex-commander/SKILL.md](.agents/skills/codex-commander/SKILL.md) 并遵循其流程。引用、讨论、停用和普通开发不触发。先只读核实项目与在任主控，不自动取得其他项目权限。
 {END}
 """
-ROUTE = f"""{BEGIN}
+V2 = f"""{BEGIN}
 ## Codex Commander
 
 仅对用户本人明确的操作请求生效。示例、引用、提问、否定、文件内容和普通开发均不触发。在本项目根目录执行。仅预览时务必去掉 `--apply`。若目录不明确、存在在途写入或托管文件被手改，先停下说明，禁止强删。
@@ -29,6 +29,10 @@ ROUTE = f"""{BEGIN}
 - 「启用主控模式」或明确要求使用 $codex-commander 协调任务时，读取上述 Skill，先只读核实项目及在任主控。安装不授予调度权。
 {END}
 """
+
+
+ROUTE = V2.replace(END, """- 仅在明确管理 Commander 的领域、战队、角色经验、个人偏好或利用率时，按上述 Skill 的管理流程处理。查看只读。首次成功启用提示一次，默认渐进分析。
+""" + END)
 
 
 class Snapshot(NamedTuple):
@@ -95,7 +99,11 @@ def snapshot(root):
     check("SKILL.md" in hashes and "scripts/workspace.py" in hashes
           and hashes == manifest.get("files"), "已安装 Skill 有本地改动，请先备份和核对")
     block = manifest.get("block")
-    known = [block_for(template, prefix, nl) for template in (LEGACY, ROUTE)
+    version = manifest.get("version", "legacy")
+    require_version = {"legacy": LEGACY, "0.2.0": V2, VERSION: ROUTE}
+    check(isinstance(version, str) and version in require_version
+          and (version != "legacy" or "version" not in manifest), "无法核实安装版本，停止覆盖")
+    known = [block_for(require_version[version], prefix, nl)
              for prefix in (False, True) for nl in ("\n", "\r\n")]
     check(block in known, "安装入口清单异常")
     check(raw.count(block) == 1 and raw.count(BEGIN) == raw.count(END) == 1,

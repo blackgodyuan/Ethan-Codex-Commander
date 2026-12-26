@@ -23,3 +23,5 @@
 旧代 kind 填 old，另需 successor 为接收 ID、handoff_verified 为 true。增援 kind 填 temporary，另需 delivered 为 true、needs_original 为 false。eligible 只是依据所给信息的建议，不能授予权限。hold 表示暂缓。
 
 同一命令将 candidate 换为 receipt 可核对双表。输入 root、instance、id、before、after，后两项各含 active 和 archived 两个完整 ID 数组。confirmed 仅说明提供的集合差值符合预期。校验器不连接客户端，不替代真实工具回执。
+
+增援还须核对 roster.md。临时角色输入 domain_locked 和 ongoing_domain_need 均须明确为 false 才能建议归档。前者指当前承担的用户锁定职责，后者要求独特专长且已有明确持续需求。为 true 或无法核实时暂缓，记录依据、责任和下一复查点。长期不用按原节点复核，无自动到期。必要知识留存后，同岗已有可用人选且无依赖的临时角色照常收尾。旧代成功接续并转移锁定关系后按 old 另行核验。

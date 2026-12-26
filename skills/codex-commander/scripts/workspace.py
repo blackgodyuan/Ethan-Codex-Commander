@@ -1,5 +1,6 @@
 """Initialize only the project that owns this installation. Never enumerates chats."""
 import argparse
+from copy import deepcopy
 import json
 from pathlib import Path
 import sys
@@ -30,8 +31,38 @@ def verify(project):
     return root
 
 
-def settings(path):
-    data = json.loads(path.read_text(encoding="utf-8"))
+def preferences(data):
+    preset = json.loads((HERE / "assets/preferences.json").read_text(encoding="utf-8"))
+    builtin = deepcopy(preset)
+    overrides = data.get("preferences", {})
+    require(isinstance(overrides, dict) and set(overrides) <= {"enabled", "language", "report", "heroes", "styles"},
+            "个人偏好字段异常")
+    enabled = overrides.get("enabled", True)
+    require(type(enabled) is bool, "个人偏好开关异常")
+
+    def short(value):
+        return (isinstance(value, str) and value.strip() and len(value) <= 200
+                and "|" not in value and all(c.isprintable() or 0x1F000 <= ord(c) <= 0x1FAFF for c in value))
+
+    for key in ("language", "report"):
+        if key in overrides:
+            preset[key] = overrides[key]
+        require(short(preset[key]), f"偏好内容异常 {key}")
+    for key in ("heroes", "styles"):
+        extra = overrides.get(key, {})
+        require(isinstance(extra, dict) and set(extra) <= set(ROLES), f"偏好岗位异常 {key}")
+        preset[key].update(extra)
+        require(set(preset[key]) == set(ROLES) and all(short(v) for v in preset[key].values()),
+                f"偏好内容异常 {key}")
+    require(len(set(preset["heroes"].values())) == len(ROLES), "英雄名称必须唯一")
+    use_defaults = data.get("use_builtin", False)
+    require(type(use_defaults) is bool, "默认偏好开关异常")
+    active = builtin if use_defaults else preset
+    return {"enabled": enabled, "source": "builtin" if use_defaults or not overrides else "project",
+            "active": active if enabled else {}}
+
+
+def validate(data):
     require(isinstance(data, dict) and data.get("schema") == 1, "配置版本不可识别")
     roster = data.get("roles")
     require(isinstance(roster, dict) and set(roster) == set(ROLES), "请为主控和六岗配置名称")
@@ -39,7 +70,13 @@ def settings(path):
                 for n in roster.values()) and len(set(roster.values())) == len(ROLES), "岗位名称应唯一且为单行")
     for name, low, high in (("handoff_percent", 71, 100), ("controller_compactions", 0, 10)):
         require(type(data.get(name)) is int and low <= data[name] <= high, f"配置错误 {name}")
+    require(type(data.get("guide_shown", False)) is bool, "引导记录异常")
+    preferences(data)
     return data
+
+
+def settings(path):
+    return validate(json.loads(path.read_text(encoding="utf-8")))
 
 
 def status(root):
@@ -57,6 +94,10 @@ def status(root):
             and ident.get("schema") == 1 and uuid.UUID(str(ident.get("instance"))).version == 4,
             "项目记录与本目录不匹配，禁止继承其他项目身份")
     settings(state / "settings.json")
+    folder = state / "domains"
+    require(not folder.is_symlink() and (not folder.exists() or folder.is_dir()), "领域目录不安全")
+    index = folder / "index.md"
+    require(not index.is_symlink() and (not index.exists() or index.is_file()), "领域索引不安全")
     return "ready"
 
 
@@ -66,6 +107,8 @@ def initialize(root):
         state.mkdir(mode=0o700)
         for key in DIRS:
             (state / key).mkdir()
+        (state / "domains").mkdir()
+        (state / "domains/index.md").write_bytes((HERE / "assets/domain-index.md").read_bytes())
         for key in DOCS + ("settings.json",):
             (state / key).write_bytes((HERE / "assets" / key).read_bytes())
         settings(state / "settings.json")
@@ -91,7 +134,13 @@ def main():
             result = status(root)
         else:
             print("只读预览 · 将创建 .commander/，无在任主控，不创建会话")
-    print(json.dumps({"root": str(root), "version": VERSION, "installation": "verified", "state": result,
+    details = {}
+    if result == "ready":
+        config = settings(root / ".commander/settings.json")
+        prefs = preferences(config)
+        details = {"guide_pending": not config.get("guide_shown", False),
+                   "preferences_enabled": prefs["enabled"], "preferences_source": prefs["source"]}
+    print(json.dumps({**details, "root": str(root), "version": VERSION, "installation": "verified", "state": result,
                       "offline_uninstall": True,
                       "desktop_threads": "unverified", "context_logs": "unverified",
                       "archive": "unverified"}, ensure_ascii=False))
