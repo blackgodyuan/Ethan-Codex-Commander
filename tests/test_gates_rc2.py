@@ -90,9 +90,9 @@ class Gates(unittest.TestCase):
     def test_receiver_over_cap(self):
         c = self.c
         c.stop("CTRL")
-        c.log("new", tokens(1), *[compact(i) for i in range(1, 5)])
+        c.log("next", tokens(1), *[compact(i) for i in range(1, 5)])
         with self.assertRaises(ValueError):
-            c.do("receive", thread="new", generation="CTRL-002", handoff="h", **c.proof)
+            c.do("receive", thread="next", generation="CTRL-002", handoff="h", **c.proof)
         self.assertEqual(c.state_now()["seats"]["CTRL"]["status"], "stopped")
 
     def test_snapshot_no_budget(self):
@@ -518,7 +518,7 @@ class Gates(unittest.TestCase):
         a = c.intent("a")
         args = dict(c.scope, key=a["key"], attempt_id=a["attempt_id"])
         c.do("reconcile", result="done", evidence="external", verified_readback=True, **args)
-        c.stop("QA")
+        c.stop("QA", "newqa")
         c.do("receive", "QA", thread="newqa", generation="QA-002", handoff="h", **c.proof)
         c.do("yield", "QA", handoff="h", stopped=True)
         c.do("take", "QA", thread="newqa", generation="QA-002", handoff="h")
@@ -593,6 +593,10 @@ class Gates(unittest.TestCase):
         c = self.c
         d = dict(operation="write", environment="local", target="ops/tool.py")
         c.grant("a", **d)
+        with self.assertRaisesRegex(ValueError, "未关闭授权"):
+            c.stop("CTRL")
+        c.do("mode", enabled=False, user_request=True)
+        c.do("mode", enabled=True, user_request=True)
         c.stop("CTRL")
         with self.assertRaises(ValueError):
             c.do("write", "OPS", grant="a", **c.evidence("OPS"), **d)

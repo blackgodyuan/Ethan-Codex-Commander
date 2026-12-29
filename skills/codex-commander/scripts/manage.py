@@ -11,7 +11,7 @@ import uuid
 from tempfile import mkdtemp
 from typing import NamedTuple, Optional
 
-VERSION = "0.5.1"
+VERSION = "0.5.2"
 REL = Path(".agents/skills/codex-commander")
 MANIFEST = ".commander-install.json"
 BEGIN = "<!-- codex-commander:begin -->"
@@ -72,6 +72,8 @@ def idle(root, *, repairing=False):
     reg = state / "control.json"
     check(not state.is_symlink() and not reg.is_symlink(), "控制登记路径异常")
     check(not list(state.glob("control-conflict-*.json")), "控制登记冲突，暂缓维护")
+    pending = state / "index-pending.json"
+    check(not pending.is_symlink() and not pending.exists(), "索引事务待恢复，暂缓维护")
     pending = state / "memory-pending.json"
     check(not pending.is_symlink() and not pending.exists(), "记忆事务待恢复，暂缓维护")
     if not reg.exists():
@@ -184,7 +186,8 @@ def snapshot(root):
     block = manifest.get("block")
     version = manifest.get("version", "legacy")
     require_version = {"legacy": LEGACY, "0.2.0": V2, "0.3.0": V3, "0.4.0": V4, "0.5.0-rc.1": ROUTE,
-                       "0.5.0-rc.2": ROUTE, "0.5.0": ROUTE, VERSION: ROUTE}
+                       "0.5.0-rc.2": ROUTE, "0.5.0": ROUTE, "0.5.1": ROUTE,
+                       "0.5.2-rc.1": ROUTE, "0.5.2-rc.2": ROUTE, VERSION: ROUTE}
     check(isinstance(version, str) and version in require_version
           and (version != "legacy" or "version" not in manifest), "无法核实安装版本，停止覆盖")
     known = [block_for(require_version[version], prefix, nl)

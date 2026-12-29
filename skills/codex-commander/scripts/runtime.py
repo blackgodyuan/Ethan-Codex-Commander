@@ -53,8 +53,25 @@ def threshold(role, config, policy, thread):
 def advance(s, event, at, role, limit, count_limit, ext):
     kind, payload = event["type"], event["payload"]
     windows = s["windows"]
-    context = event.get("context_window")
-    wid = context.get("window_id") if isinstance(context, dict) else None
+    ids = []
+    for container in (event, payload):
+        if "context_window" in container:
+            ctx = container["context_window"]
+            require(isinstance(ctx, dict), "context_window 结构异常")
+            if "window_id" in ctx:
+                value = ctx["window_id"]
+                require(isinstance(value, str) and value.strip(), "window_id 无效")
+                ids.append(value)
+    require(len(set(ids)) <= 1, "顶层与 payload 的 window_id 矛盾")
+    wid = ids[0] if ids else None
+    # A segment header is a consistency constraint, never an event identifier.
+    if kind == "session_meta" and wid:
+        require(not windows or windows[-1] == wid, "段头与当前窗口冲突")
+        require(s.get("header", wid) == wid, "段头窗口矛盾")
+        s["header"] = wid
+        return
+    if wid and kind != "compacted":
+        require(s.get("header", wid) == wid, "事件与段头窗口冲突")
     if kind == "compacted":
         require(type(payload.get("success", True)) is bool, "压缩成功标记格式异常")
         if payload.get("success") is False or payload.get("error"):
@@ -72,6 +89,7 @@ def advance(s, event, at, role, limit, count_limit, ext):
         )
         if not windows:
             require(number == 1 and payload.get("first_window_id", previous) == previous, "缺失首窗")
+            require(s.get("header", previous) == previous, "首窗和段头窗口冲突")
             windows.append(previous)
         require(
             number <= len(windows)
@@ -85,9 +103,10 @@ def advance(s, event, at, role, limit, count_limit, ext):
             s["replays"] += 1
             return
         require(new not in windows, "窗口重放冲突")
-        if (number > count_limit or (ext and at[1] <= ext["approved_line"])) and not s["lock"]:
-            s["lock"] = dict(at=at, reason="extra_compaction", latest_known=True)
+        if number > count_limit or (ext and at[1] <= ext["approved_line"]):
+            witness(s, dict(at=at, reason="extra_compaction", latest_known=True))
         windows.append(new)
+        s.pop("header", None)
         s["current"] = None
         return
     if kind != "event_msg" or payload.get("type") != "token_count":
@@ -105,17 +124,20 @@ def advance(s, event, at, role, limit, count_limit, ext):
         except (ValueError, KeyError, TypeError, AttributeError):
             s["missing"] += 1
             s["first_gap"] = s["first_gap"] or at
+            s.setdefault("gap_field", "context_window.window_id" if not wid else
+                         "window_id 冲突" if wid != windows[-1] else
+                         "info.last_token_usage.total_tokens / model_context_window")
             s["last_gap_window"] = len(windows) or 1
             return
         info = payload["info"]
+        s["explicit_reading"] = True
         s["current"] = [info["last_token_usage"]["total_tokens"], info["model_context_window"]]
         s["peak"] = max(s["peak"] or 0, float(pct))
         if pct >= 70 and len(windows) not in s["warnings"]:
             s["warnings"].append(len(windows))
         if pct >= limit:
             if len(windows) - 1 >= count_limit or (ext and at[1] <= ext["approved_line"]):
-                if not s["lock"]:
-                    s["lock"] = dict(at=at, reason="threshold")
+                witness(s, dict(at=at, reason="threshold"))
             elif len(windows) not in s["snapshots"]:
                 s["snapshots"].append(len(windows))
 
@@ -201,6 +223,35 @@ def save_checkpoint(checkpoint, data):
         tmp.unlink(missing_ok=True)
 
 
+def prior_lock(*values):
+    """Never let an absent fact erase a lock. Compare only known positions."""
+    selected = None
+    def position(item):
+        at = item.get("at")
+        if isinstance(at, list) and len(at) == 2 and all(type(n) is int and n > 0 for n in at):
+            return tuple(at)
+    for value in values:
+        if not value:
+            continue
+        item = value if isinstance(value, dict) and value.get("reason") else {"reason": "prior_lock"}
+        if (not selected or selected["reason"] == "prior_lock" or
+                (position(item) and position(selected) and position(item) < position(selected))):
+            selected = item
+    return selected
+
+
+def witness(state, event):
+    current = state["lock"]
+    if not current or (current.get("at") and prior_lock(current, event) == event):
+        state["lock"] = event
+
+
+def history_policy(doc, thread, supplied):
+    policy = dict(supplied, instance=doc["instance"], history_floor=doc.get("floors", {}).get(thread))
+    policy["prior_lock"] = prior_lock(doc["locks"].get(thread), policy.get("prior_lock"))
+    return policy
+
+
 def scan(paths, root, thread, role, config, policy=None, checkpoint=None, save=False):
     policy = {} if policy is None else policy
     s = dict(
@@ -242,7 +293,7 @@ def scan(paths, root, thread, role, config, policy=None, checkpoint=None, save=F
                     )
                     if old.get("lock"):
                         require(isinstance(old["lock"], dict) and old["lock"].get("reason"), "旧锁格式异常")
-                        s["lock"] = old["lock"]
+                        s["lock"] = prior_lock(s["lock"], old["lock"])
                     historical = history_from_checkpoint(old, scope)
                     validate_history(historical, scope)
                     floors.append(historical)
@@ -256,7 +307,7 @@ def scan(paths, root, thread, role, config, policy=None, checkpoint=None, save=F
         require(not policy.get("extension") or ext, "不适用的增援例外")
         require(not ext or len(paths) == 1, "增援例外需要核对单段位置")
         signature = fingerprint(
-            [3, str(root), policy.get("instance"), thread, role, config, cap, limit, ext, bool(prior)]
+            [5, str(root), policy.get("instance"), thread, role, config, cap, limit, ext, bool(prior)]
         )
         old = cursor.get("stored", {})
         cursor["anchors"] = [f["prefix"] for f in floors]
@@ -264,7 +315,6 @@ def scan(paths, root, thread, role, config, policy=None, checkpoint=None, save=F
                 and not cursor_error and all(f == old["history"] for f in floors)):
             cursor["previous"] = old.get("next")
         for event in records(paths, root, thread, cursor, instance=policy.get("instance")):
-            require(not cursor["unlinked"] or cursor["at"][0] == 1, "多段缺父链，不能推算跨段次数")
             before = len(cursor["state"]["windows"])
             advance(cursor["state"], event, cursor["at"], role, limit, cap, ext)
             # A later malformed line must not undo a completed, independently
@@ -277,14 +327,16 @@ def scan(paths, root, thread, role, config, policy=None, checkpoint=None, save=F
         s = cursor["state"]
         windows = s["windows"]
         require(not cursor_error, f"游标异常，已回扫，保留原锁定并核实历史（{cursor_error}）")
-        require(not cursor["unlinked"] or s["lock"], "多段缺父链，不能确认归属")
-        require(windows, "缺少窗口标识")
+        if s.get("window_conflict"):
+            raise ValueError("用量与窗口冲突，未保存游标")
+        if not windows or (len(windows) == 1 and not s.get("explicit_reading") and s["missing"]):
+            cursor["capacity_gap"] = bool(s["missing"])
+            raise ValueError("需客户端提供完整原始链及事件字段 " + s.get("gap_field", "context_window.window_id"))
         for f in floors:
             require(windows[:len(f["windows"])] == f["windows"], "压缩历史倒退或与上次核验冲突")
         history = dict(scope=scope, windows=windows, prefix=cursor["prefix"])
-        if not s.get("window_conflict") and not cursor["unlinked"]:
-            # A stale client tip forbids work, but a verified prefix is a lower bound.
-            verified_history = history
+        # A stale client tip forbids work, but a verified prefix is a lower bound.
+        verified_history = history
         require(not policy.get("expected_tip") or policy["expected_tip"] == cursor["tip"], "末端与最新任务回执不符")
         pct = remaining = None
         if s["current"]:
@@ -302,13 +354,13 @@ def scan(paths, root, thread, role, config, policy=None, checkpoint=None, save=F
         # A missing reading in this window can conceal a threshold crossing.
         # Older gaps stay visible but a later verified compaction and recovery
         # can restore a current reading if no historical lock was found.
-        conflict = s.get("window_conflict")
-        if not s["lock"] and (conflict or (s["missing"] and s["last_gap_window"] == len(windows))):
+        uncertain = bool(s["missing"] and s["last_gap_window"] == len(windows))
+        if not s["lock"] and uncertain:
             action = "verify"
         needs_recovery = len(windows) > 1 and not recovery_ok(policy.get("recovery", {}), windows[-1], thread)
         if needs_recovery and action not in ("verify", "handoff_pending"):
             action = "verify_recovery"
-        if save and checkpoint and not cursor["unlinked"] and not conflict:
+        if save and checkpoint and not uncertain:
             nxt = cursor.get("next")
             if nxt:
                 nxt["state"] = s
@@ -316,7 +368,14 @@ def scan(paths, root, thread, role, config, policy=None, checkpoint=None, save=F
             save_checkpoint(checkpoint, data)
         return dict(
             action=action,
-            history=None if conflict else history,
+            file_prefix=cursor["file_prefix"],
+            observed_compactions=len(windows) - 1,
+            count_status="exact",
+            usage_verified=pct is not None and not uncertain,
+            window_chain="verified",
+            gap_field=s.get("gap_field"),
+            check_at=cursor["at"],
+            history=history,
             recovery_required=needs_recovery,
             compactions=len(windows) - 1,
             window=len(windows),
@@ -328,14 +387,14 @@ def scan(paths, root, thread, role, config, policy=None, checkpoint=None, save=F
             peak_complete=not s["missing"] and s["peak"] is not None,
             missing_usage=s["missing"],
             first_gap=s["first_gap"],
-            reason=("用量与窗口冲突，未保存游标" if conflict else
-                    "缺少可信窗口读数，核对日志或客户端能力" if s["missing"] else None),
-            window_conflict=conflict,
-            tip=cursor["tip"],
+            reason=("核对客户端原始导出的事件字段 " + s["gap_field"] if s["missing"] else
+                    "缺少当前窗口用量事件" if pct is None else None),
+            window_conflict=None,
+            tip=None if uncertain else cursor["tip"],
             segments=cursor["segments"],
             segment_replays=cursor["segment_replays"],
             replays=s["replays"],
-            chain="unlinked" if cursor["unlinked"] else "verified_prefix",
+            chain="verified_prefix",
             excluded_tail_bytes=cursor["excluded_tail_bytes"],
             snapshots=s["snapshots"],
             warnings=s["warnings"],
@@ -349,13 +408,15 @@ def scan(paths, root, thread, role, config, policy=None, checkpoint=None, save=F
         # Contradictory replacements cannot establish either a new lock or a
         # new count, only observed evidence. Never lose an older trusted floor.
         observed = partial.get("lock")
-        lock = prior or (None if cursor.get("pending") else observed)
+        conflict = partial.get("window_conflict")
+        lock = prior_lock(prior, None if cursor.get("pending") or cursor.get("unlinked") else observed)
         if (cursor.get("complete_before_tail") and partial.get("windows") and not cursor_error
                 and not partial.get("window_conflict") and not cursor.get("unlinked")
                 and all(partial["windows"][:len(f["windows"])] == f["windows"] for f in floors)):
             verified_history = dict(scope=scope, windows=partial["windows"], prefix=cursor["complete_before_tail"])
         bounds = [len(f["windows"]) - 1 for f in floors]
-        if partial.get("windows") and not cursor.get("pending"):
+        if (partial.get("windows") and not cursor.get("pending") and not cursor.get("unlinked")
+                and (len(partial["windows"]) > 1 or (not conflict and partial.get("explicit_reading")))):
             bounds.append(len(partial["windows"]) - 1)
         lower = max(bounds, default=None)
         # A damaged checkpoint cannot authenticate a newly observed threshold.
@@ -365,6 +426,17 @@ def scan(paths, root, thread, role, config, policy=None, checkpoint=None, save=F
             percent=None,
             compactions=None,
             lower_bound=lower,
+            observed_compactions=(max(0, len(partial["windows"]) - 1)
+                                  if cursor.get("at") else None),
+            count_status="lower_bound" if lower is not None else "unknown",
+            file_prefix=cursor.get("file_prefix"),
+            first_gap=partial.get("first_gap"),
+            missing_usage=partial.get("missing"),
+            gap_field=partial.get("gap_field"),
+            window_chain="conflict" if conflict else "unverified", window_conflict=conflict,
+            capacity_gap=bool(cursor.get("capacity_gap") and cursor.get("file_prefix") and
+                              not conflict and not cursor_error and not cursor.get("pending") and not floors),
+            usage_verified=False, window=None, remaining=None, tip=None,
             recovery_required=True if lower else None,
             incremental=False,
             reason=reason,

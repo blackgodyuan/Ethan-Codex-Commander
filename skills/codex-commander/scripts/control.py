@@ -7,12 +7,14 @@ import uuid
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from runtime import QUESTIONS, scan, fingerprint
+from runtime import QUESTIONS, scan, fingerprint, history_policy, prior_lock
 from workspace import require, ROLES, settings, status
 from work import memory
 
 
 import ledger
+import handoff
+import pointer_tx
 from manage import exclusive, idle
 
 
@@ -91,16 +93,8 @@ def inspect_actor(root, doc, d, seat, cfg, save=False):
     thread = actor["thread"]
     require(d["thread"] == thread and actor["generation"] == d["generation"], "非在任代次")
     require(d.get("latest_verified") is True and d.get("tip") and d.get("files"), "须核对任务最新日志末端")
-    policy = dict(
-        d.get("policy", {}),
-        instance=doc["instance"],
-        task=d.get("task"),
-        temporary=actor["temporary"],
-        expected_tip=d["tip"],
-        history_floor=doc.get("floors", {}).get(thread),
-    )
-    if thread in doc["locks"]:
-        policy["prior_lock"] = doc["locks"][thread]
+    policy = history_policy(doc, thread, d.get("policy", {}))
+    policy.update(task=d.get("task"), temporary=actor["temporary"], expected_tip=d["tip"])
     if actor["temporary"] and policy.get("extension"):
         require(
             policy["extension"]["task"] == actor["task"]
@@ -125,16 +119,20 @@ def remember(doc, thread, result):
     if result.get("history"):
         doc.setdefault("floors", {})[thread] = result["history"]
     if result.get("lock"):
-        doc["locks"].setdefault(thread, result["lock"])
+        original = doc["locks"].get(thread)
+        chosen = prior_lock(original, result["lock"])
+        if original and original != chosen:
+            doc.setdefault("lock_history", {}).setdefault(thread, []).append(original)
+        doc["locks"][thread] = chosen
 
 
-def eligible(root, doc, d, seat, cfg):
+def eligible(root, doc, d, seat, cfg, inspected=None):
     actor = doc["seats"][seat]
     require(doc["enabled"] and actor["status"] == "active", "模式未启用或已停写")
     require(d.get("identity_verified") is True and d.get("authority_verified") is True, "身份或原始授权待核")
     require(actor["thread"] not in doc["locks"], "旧锁待接续")
     require(not actor["temporary"] or actor["task"] == d["task"], "增援不得跨任务")
-    result = inspect_actor(root, doc, d, seat, cfg, doc.get("_save", False))
+    result = inspected or inspect_actor(root, doc, d, seat, cfg, doc.get("_save", False))
     remember(doc, actor["thread"], result)
     action = result["action"]
     note = (
@@ -172,10 +170,12 @@ def eligible(root, doc, d, seat, cfg):
     return actor
 
 
-def fresh(doc, thread):
+def fresh(doc, thread, handoff_key=None):
     require(
         all(s["thread"] != thread for s in doc["seats"].values())
         and all(t["old"] != thread and t.get("receiver") != thread for t in doc["transfers"].values())
+        and all(k == handoff_key or t.get("appointment", {}).get("receiver") != thread
+                for k, t in doc["transfers"].items())
         and thread not in doc["locks"],
         "会话在任、已交出或已被指定",
     )
@@ -229,7 +229,7 @@ def transfer(doc, d, seat):
     if action == "receive":
         require(t["phase"] == "stopped" and d.get("receiver_authorized") is True, "接收方尚未授权或已指定")
         seven(d)
-        fresh(doc, d["thread"])
+        fresh(doc, d["thread"], key)
         if actor["role"] in ("REV", "QA"):
             require(
                 d.get("independent") is True
@@ -308,6 +308,62 @@ def verify_reviewer(root, doc, d, cfg, reviewer, operator):
     return dict(thread=reviewer, generation=actor["generation"])
 
 
+def require_free_generation(doc, role):
+    # Pending stop already names the next generation. Do not let a second seat
+    # or a new registration consume that number before receive records it.
+    require(not any(t["phase"] == "stopped" and doc["seats"][t["seat"]]["role"] == role
+                    for t in doc["transfers"].values()), "同岗已有未接收代次，先完成接收登记")
+
+
+def role_switch(root, doc, d, cfg, seat):
+    """Validate the actual indexes and the designated role at EVERY stage."""
+    action, key = d["action"], d["handoff"]
+    actor = doc["seats"][seat]
+    require(not any(t["seat"] == "CTRL" and t["phase"] != "complete"
+                    for t in doc["transfers"].values()), "主控正在交接，暂停其他正式移交")
+    ledger.verify_indexes(root, d, cfg)
+    proof = d["receiver"]
+    nonempty(proof, "thread", "generation")
+    who, generation = proof["thread"], proof["generation"]
+    if action == "stop":
+        require_free_generation(doc, actor["role"])
+        require(who == d["next_owner"], "非指定接收人")
+        # Prove the immediately following receive, without mutating the real seat.
+        trial = deepcopy(doc)
+        transfer(trial, d, seat)
+        transfer(trial, dict(d, action="receive", thread=who, generation=generation), seat)
+    else:
+        t = doc["transfers"][key]
+        require(t["seat"] == seat and who == t["next_owner"]
+                and d.get("next_owner", who) == who
+                and (not t.get("appointment") or
+                     t["appointment"] == dict(receiver=who, new_generation=generation)),
+                "接收人或代次变化")
+        if action == "receive":
+            require((who, generation) == (d["thread"], d["generation"]), "接收人身份不符")
+        else:
+            require((who, generation) == (t["receiver"], t["new_generation"]), "缺少指定接收方材料")
+    shadow = dict(doc, seats=dict(doc["seats"]), _save=False)
+    shadow["seats"][seat] = dict(actor, thread=who, generation=generation, status="active")
+    shadow["floors"] = doc.setdefault("floors", {})
+    eligible(root, shadow, dict(proof, task=d["task"], version=d["version"], action="accept"), seat, cfg)
+    if actor["role"] in ("QA", "REV"):
+        entry = doc.get("candidates", {}).get(ledger.key(d))
+        if entry:
+            require(who not in entry["base"]["implementers"], "实现者不可接任")
+    old = actor["thread"] if action == "stop" else t["old"]
+    require(not any(x["thread"] == old and x["state"] == "active"
+                    for name in ("writes", "jobs") for x in doc.get(name, {}).values()),
+            "原代在途任务未安全结清")
+    pending = sorted(k for k, v in doc["operations"].items() if v["state"] == "unknown")
+    require(pending == d.get("pending", []) and (not pending or d.get("external_checked") is True),
+            "重新核实在途操作")
+    transfer(doc, d, seat)
+    if action == "stop":
+        doc["transfers"][key]["appointment"] = dict(receiver=who, new_generation=generation)
+    return {"phase": doc["transfers"][key]["phase"]}
+
+
 def transition(root, doc, d, cfg, apply):
     action = d["action"]
     nonempty(d, "approval")
@@ -340,7 +396,7 @@ def transition(root, doc, d, cfg, apply):
             "仅已验收任务收尾",
         )
         eligible(root, doc, d, "CTRL", cfg)
-        ledger.close(doc, d, cfg)
+        ledger.close(root, doc, d, cfg)
         for row in doc["grants"].values():
             if not doc.get("persistent") or row["scope"]["task"] == d["task"]:
                 row["active"] = False
@@ -351,6 +407,7 @@ def transition(root, doc, d, cfg, apply):
     nonempty(d, "thread", "seat", "generation")
     if action == "register":
         role = d["role"]
+        require_free_generation(doc, role)
         temporary = d.get("temporary", False)
         require(
             type(temporary) is bool
@@ -400,46 +457,26 @@ def transition(root, doc, d, cfg, apply):
     require(d.get("authority_verified") is True, "缺原始批准依据")
     owner = doc["seats"][seat]
     require(not owner["temporary"] or owner["task"] == d["task"], "增援不得跨任务")
+    if action == "reassign_receiver":
+        return handoff.reassign(root, doc, d, cfg, apply)
     if action in ("stop", "receive", "yield", "take", "confirm"):
         require(doc.get("latest", {}).get(d["task"], d["version"]) == d["version"], "交接版本不是当前登记版本")
         require(doc["enabled"], "未启用")
-        if action in ("take", "confirm"):
-            ledger.verify_indexes(d, cfg)
-        if action != "stop":
-            t = doc["transfers"][d["handoff"]]
-            receiver = d if action == "receive" else t
-            thread = receiver["thread"] if action == "receive" else t["receiver"]
-            generation = receiver["generation"] if action == "receive" else t["new_generation"]
-            proof = d.get("receiver", {})
-            require(proof.get("thread") == thread and proof.get("generation") == generation, "缺少指定接收方材料")
-            shadow = dict(doc, seats=dict(doc["seats"]))
-            shadow["seats"][seat] = dict(
-                doc["seats"][seat], thread=thread, generation=generation, status="active"
-            )
-            shadow["floors"] = doc.setdefault("floors", {})
-            eligible(
-                root, shadow, dict(proof, task=d["task"], version=d["version"], action="accept"), seat, cfg
-            )
-            if doc["seats"][seat]["role"] in ("QA", "REV"):
-                entry = doc.get("candidates", {}).get(ledger.key(d))
-                if entry:
-                    require(thread not in entry["base"]["implementers"], "实现者不可接任")
-            if action in ("yield", "take", "confirm"):
-                require(
-                    not any(
-                        x["thread"] == t["old"] and x["state"] == "active"
-                        for name in ("writes", "jobs")
-                        for x in doc.get(name, {}).values()
-                    ),
-                    "原代在途任务未安全结清",
-                )
-                pending = sorted(k for k, v in doc["operations"].items() if v["state"] == "unknown")
-                require(
-                    pending == d.get("pending", []) and (not pending or d.get("external_checked") is True),
-                    "重新核实在途操作",
-                )
-        transfer(doc, d, seat)
-        return {"phase": doc["transfers"][d["handoff"]]["phase"]}
+        if seat == "CTRL":
+            if action == "stop" and not apply and not d.get("receiver"):
+                transfer(doc, d, seat)
+                return dict(phase="stopped", ready=False, preview_only=True)
+            report = handoff.check(root, doc, d, cfg, formal=apply)
+            require(report["ready"], "交接预检未通过 " + " / ".join(x["reason"] for x in report["blockers"]))
+            require(report["next_action"] == action, "交接阶段不符")
+            transfer(doc, d, seat)
+            tx = doc["transfers"][d["handoff"]]
+            tx["appointment"] = report["appointment"]
+            tx["index_digest"] = report["indexes"]["digest"]
+            tx["policy_digest"] = fingerprint(cfg)
+            tx.setdefault("references", {})[action] = d["references"]
+            return dict(phase=tx["phase"], ready=True)
+        return role_switch(root, doc, d, cfg, seat)
     if action == "reassign_review":
         row = doc["operations"][d["key"]]
         require(
@@ -715,7 +752,7 @@ def execute(root, instance, d, apply=False):
 
     def run():
         require(
-            status(root) == "ready"
+            status(root, d["action"]) == "ready"
             and json.loads((state / "identity.json").read_bytes())["instance"] == instance,
             "实例已变化",
         )
@@ -726,7 +763,31 @@ def execute(root, instance, d, apply=False):
             return dict(
                 {k: v for k, v in doc.items() if k != "history"},
                 memory_pending=(state / "memory-pending.json").exists(),
+                index_pending=pointer_tx.pending(state),
+                index_receipts=[{k: r[k] for k in ("transaction", "request", "maintenance_approval", "thread",
+                                                      "action", "overlimit_approval") if k in r}
+                                for r in doc["history"] if r.get("action") in ("repair_indexes", "maintain_memory_index")],
             )
+        if d["action"] == "preflight":
+            require(not apply, "预检只读")
+            if d.get("seat") == "CTRL":
+                return handoff.check(root, doc, d, cfg)
+            phase = doc["transfers"].get(d["handoff"], {}).get("phase", "active")
+            step = handoff.NEXT[phase]
+            report = dict(phase=phase, revision=doc["revision"], next_action=step, applied=False,
+                          ready=False, execution_ready=False, formal_stop_ready=False, resume=None, blockers=[])
+            if step:
+                try:
+                    require(d["revision"] == doc["revision"] and not pointer_tx.pending(state)
+                            and not (state / "memory-pending.json").exists(), "修订或事务待核")
+                    transition(root, deepcopy(doc), dict(d, action=step), cfg, False)
+                    report.update(ready=True, execution_ready=True, resume=step, formal_stop_ready=step == "stop")
+                except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
+                    report["blockers"].append(dict(stage=step, reason=str(exc)))
+            return report
+        if d["action"] in ("repair_indexes", "maintain_memory_index"):
+            return pointer_tx.repair(root, doc, d, cfg, apply)
+        require(not pointer_tx.pending(state), "索引事务未完成，先核实原 repair_indexes")
         if d["action"] == "repair_memory":
             return repair_memory(state, doc, d, apply)
         require(
@@ -762,7 +823,7 @@ def execute(root, instance, d, apply=False):
         try:
             result = transition(root, doc, d, cfg, apply)
         except (ValueError, KeyError, TypeError, OSError, AttributeError):
-            facts = ("locks", "floors")
+            facts = ("locks", "floors", "lock_history")
             if apply and any(original.get(k) != doc.get(k) for k in facts):
                 original.update({k: doc[k] for k in facts if k in doc})
                 persist(state, original)

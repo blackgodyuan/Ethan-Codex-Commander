@@ -63,9 +63,13 @@ SKILL = [
     "scripts/work.py",
     "scripts/chain.py",
     "scripts/control.py",
+    "scripts/indexes.py",
+    "scripts/pointer_tx.py",
+    "scripts/handoff.py",
     "scripts/ledger.py",
     "scripts/evidence.py",
     "references/control.md",
+    "references/handoff-check.md",
     "assets/release.md",
 ]
 
@@ -127,6 +131,7 @@ def install(root, args):
     fresh = args.init and state == "uninitialized"
     workspace.settings(BUNDLE / "assets/settings.json")
     print("执行" if args.apply else "只读预览", "install", VERSION, root)
+    print("workflow", json.dumps(workspace.workflow(root), ensure_ascii=False))
     if state == "ready" and not (root / ".commander/control.json").exists():
         print("缺少机器登记。已核对旧版标准状态表，历史文本、实际在途任务及接续需由维护者核实。")
     if before != after:
@@ -228,7 +233,7 @@ def rollback(root, point, apply):
 
 def main():
     parser = argparse.ArgumentParser(description=f"Codex Commander {VERSION} · 项目级安装器")
-    parser.add_argument("action", choices=["install", "uninstall", "repair", "rollback"])
+    parser.add_argument("action", choices=["install", "uninstall", "repair", "rollback", "preflight"])
     parser.add_argument("--project", default=".", help="默认使用当前工作目录，请在项目根目录执行")
     parser.add_argument("--apply", action="store_true", help="实际执行，省略时只读预览")
     parser.add_argument("--init", action="store_true", help="安装后初始化空白记录，保留已有数据并核验")
@@ -239,6 +244,16 @@ def main():
     check(root != SOURCE and SOURCE not in root.parents and root not in SOURCE.parents, "源码与目标必须是独立目录")
     check(not args.point or args.action == "rollback", "恢复点只用于 rollback")
     check(args.action == "install" or not (args.init or args.upgrade), "升级和初始化仅适用于 install")
+    if args.action == "preflight":
+        check(not args.apply, "安装外诊断只读")
+        check(not (root / "AGENTS.override.md").exists(), "项目入口存在覆盖指令")
+        manifest = snapshot(root).manifest
+        check(manifest and manifest.get("version") in ("0.5.1", VERSION), "只支持完整的 v0.5.1 或本版")
+        from control import execute
+        request = json.load(sys.stdin)
+        check(request["action"] == "preflight", "只接受预检")
+        print(json.dumps(execute(root, request["instance"], request), ensure_ascii=False))
+        return
     with exclusive(root) if args.apply else nullcontext():
         if args.action == "repair":
             repair(root, args.apply)

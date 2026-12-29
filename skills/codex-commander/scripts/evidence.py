@@ -224,7 +224,8 @@ def pointers(d, required=("overview", "memory")):
     require(isinstance(d.get("pointers"), dict), "缺少当前索引")
     missing = [k for k in required if not d["pointers"].get(k) or d["pointers"][k].get("historical")]
     changes = [
-        dict(pointer=name, old=row.get("version"), new=source["version"], evidence=source["evidence"])
+        dict(pointer=name, old=row.get("version"), new=source["version"], evidence=source["evidence"],
+             previous_values={k: row.get(k) for k in ("task", "version", "evidence")}, target=source)
         for name, row in d["pointers"].items()
         if not row.get("historical") and any(row.get(k) != source[k] for k in ("version", "evidence", "task"))
     ]
@@ -235,5 +236,5 @@ def evaluate(d, cfg):
     if d["check"] == "route":
         return route(d, cfg)
     if d["check"] == "pointers":
-        return pointers(d, cfg.get("required_indexes", ("overview", "memory")))
+        return pointers(d, sorted({"overview", "memory"} | set(cfg.get("required_indexes", []))))
     return {"tests": plan_tests, "acceptance": acceptance, "table": table}[d["check"]](d)

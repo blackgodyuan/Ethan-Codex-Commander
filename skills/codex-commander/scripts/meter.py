@@ -51,17 +51,17 @@ def cache_digest(entry):
         return None
 
 
-def report(paths, root, thread, start, end=None, instance=None, detail=False, cache=None):
+def report(paths, root, thread, start, end=None, instance=None, detail=False, cache=None, anchors=None):
     """Optional caller-owned in-memory cache. No log text, no implicit disk writes."""
     from chain import records
     from copy import deepcopy
 
     require(type(start) is int and start >= 0 and (end is None or (type(end) is int and end > start)), "区间错误")
-    sig = fingerprint([3, str(root), instance, thread])
+    sig = fingerprint([4, str(root), instance, thread])
     data = dict(responses={}, snapshots=[], gaps=set(), replays=[], compactions=[], lines=0,
                 prefixes=[(0, sig)], known={})
-    c = {"state": data}
-    if (cache and end is None and cache.get("signature") == sig and cache.get("digest")
+    c = {"state": data, "anchors": anchors or []}
+    if (cache and not anchors and end is None and cache.get("signature") == sig and cache.get("digest")
             and cache_digest(cache.get("next")) == cache["digest"]):
         c["previous"] = deepcopy(cache.get("next"))
     try:
@@ -72,11 +72,8 @@ def report(paths, root, thread, start, end=None, instance=None, detail=False, ca
             kind, p = event["type"], event["payload"]
             # Bind cuts to the same accounting history, without exporting client
             # message text, thread contents, paths or individual response IDs.
-            if kind in ("session_meta", "compacted", "token_usage_record") or (
-                kind == "event_msg" and p.get("type") == "token_count"
-            ):
-                prefixes = data["prefixes"]
-                prefixes.append((i, fingerprint([prefixes[-1][1], i, event])))
+            prefixes = data["prefixes"]
+            prefixes.append((i, fingerprint([prefixes[-1][1], i, event])))
             if kind == "token_usage_record":
                 key = p.get("response_id")
                 require(isinstance(key, str) and key.strip(), "响应身份未知")
@@ -106,7 +103,8 @@ def report(paths, root, thread, start, end=None, instance=None, detail=False, ca
                     snapshots.append((i, cur))
                 except (ValueError, TypeError, KeyError, AttributeError):
                     data["gaps"].add((i, COUNTER_GAP))
-            elif kind == "compacted" and p.get("status", "completed") == "completed":
+            elif (kind == "compacted" and p.get("status", "completed") == "completed"
+                  and p.get("success", True) is True and not p.get("error")):
                 data["compactions"].append(i)
         data = c["state"]
         require(not c["unlinked"], "多段缺父链，不能合并计量")
@@ -179,6 +177,7 @@ def report(paths, root, thread, start, end=None, instance=None, detail=False, ca
         snapshots=len(after),
         cumulative_crosscheck=measured and measured["total_tokens"],
         difference=diff,
+        file_prefix=c["file_prefix"],
         excluded_tail_bytes=c["excluded_tail_bytes"],
         segments=c["segments"],
         segment_replays=c["segment_replays"],
@@ -201,7 +200,7 @@ def interval_digest(row):
     """Detect stale/mixed report fields. This is not a signature or proof of client identity."""
     p = row["lineage"]
     return fingerprint([p["origin"], p["left"], p["right"], row["thread"], row["start"], row["end"],
-                        row["source"], row["tokens"], row["responses"], row["coverage"]])
+                        row["source"], row["tokens"], row["responses"], row["coverage"], row.get("file_prefix")])
 
 
 def compatible(row, data):
@@ -210,7 +209,7 @@ def compatible(row, data):
                                           for k in ("origin", "left", "right", "digest")):
         return False
     if "root" in data or "instance" in data:
-        if p["origin"] != fingerprint([3, data.get("root"), data.get("instance"), row["thread"]]):
+        if p["origin"] != fingerprint([4, data.get("root"), data.get("instance"), row["thread"]]):
             return False
     return (row.get("source") in ("cumulative", "responses", "unknown")
             and all(k in row for k in ("tokens", "responses", "coverage"))

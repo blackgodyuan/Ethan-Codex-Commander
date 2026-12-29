@@ -97,7 +97,7 @@ def settings(path):
     return validate(json.loads(path.read_text(encoding="utf-8")))
 
 
-def status(root):
+def status(root, recovery=None):
     state = root / ".commander"
     require(not state.is_symlink(), "拒绝使用链接指向的项目记录")
     if not state.exists():
@@ -105,6 +105,13 @@ def status(root):
     require(state.is_dir(), "项目记录路径已被占用")
     for key in DOCS + DIRS + ("settings.json", "identity.json", ".gitignore"):
         f = state / key
+        if (recovery in ("status", "doctor", "repair_indexes")
+                and key == "overview.md" and not f.is_symlink() and not f.exists()):
+            # Only a verified journal with this exact original in a checked backup
+            # can explain an absent mandatory document. Never relax ordinary entry.
+            from pointer_tx import recoverable
+            recoverable(state, key, recovery)
+            continue
         require(not f.is_symlink() and (f.is_dir() if key in DIRS else f.is_file()),
                 f"状态不完整或含链接 {key}，先恢复备份")
     ident = json.loads((state / "identity.json").read_text(encoding="utf-8"))
@@ -140,6 +147,30 @@ def initialize(root):
         state.rename(root / ".commander")
 
 
+def workflow(root):
+    """Only structural readiness. Never establish new authority during installation."""
+    from indexes import inspect
+    from pointer_tx import pending
+    from control import read
+    state = root / ".commander"
+    if not state.exists():
+        return dict(close="blocked", handoff="blocked", step="initialize")
+    instance = json.loads((state / "identity.json").read_bytes())["instance"]
+    cfg = settings(state / "settings.json")
+    doc = read(state, instance)
+    try:
+        result = inspect(state, instance, cfg)
+    except (ValueError, OSError, TypeError, KeyError) as exc:
+        result = dict(blocked=True, missing=[], errors=[dict(issue=str(exc))], preview=[])
+    tx = pending(state)
+    gate = "blocked" if tx or result["blocked"] or doc["schema"] != 2 else "requires_preflight"
+    return dict(close=gate, handoff=gate, missing=result["missing"], errors=result["errors"],
+                stale=[p["pointer"] for p in result["preview"]], index_pending=tx,
+                step="resume_index_transaction" if tx else
+                "verify_registry" if doc["schema"] != 2 else
+                "review_index_evidence" if result["blocked"] else "verify_task_and_actor")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=["doctor", "init"])
@@ -148,7 +179,7 @@ def main():
     args = parser.parse_args()
     require(not args.apply or args.command == "init", "doctor 只读")
     root = verify(args.project)
-    result = status(root)
+    result = status(root, args.command)
     if args.command == "init" and result == "uninitialized":
         if args.apply:
             from manage import exclusive,idle
@@ -165,7 +196,7 @@ def main():
         from control import read
         ident=json.loads((root/".commander/identity.json").read_bytes())
         control=read(root/".commander",ident["instance"])
-        details = {"enabled":control["enabled"],"revision":control["revision"],
+        details = {"workflow":workflow(root), "enabled":control["enabled"],"revision":control["revision"],
                    "persistent":control.get("persistent",False),"guide_pending": not config.get("guide_shown", False),
                    "preferences_enabled": prefs["enabled"], "preferences_source": prefs["source"]}
     print(json.dumps({**details, "root": str(root), "version": VERSION, "installation": "verified", "state": result,

@@ -95,7 +95,9 @@ def main():
         sub.add_argument("--project", required=True)
     args = parser.parse_args()
     root = verify(args.project)
-    require(status(root) == "ready", "先核实项目初始化状态")
+    data = json.load(sys.stdin) if args.action == "control" else None
+    recovery = data.get("action") if isinstance(data, dict) else None
+    require(status(root, recovery) == "ready", "先核实项目初始化状态")
     state = root / ".commander"
     instance = json.loads((state / "identity.json").read_bytes())["instance"]
     if args.action in ("usage","meter"):
@@ -111,11 +113,12 @@ def main():
         policy["instance"] = instance
         def inspect():
             doc = read(state,instance)
-            policy["history_floor"] = doc.get("floors", {}).get(args.thread)
+            from runtime import history_policy
+            policy.update(history_policy(doc, args.thread, policy))
             if args.save:
+                from pointer_tx import pending
+                require(not pending(state), "索引事务未完成")
                 require(doc["schema"] == 2 and not (state/"memory-pending.json").exists(), "旧登记或未完成事务")
-            if args.thread in doc["locks"]:
-                policy["prior_lock"] = doc["locks"][args.thread]
             if args.save:
                 actor = doc["seats"][policy["seat"]]
                 expected = "controller" if actor["role"]=="CTRL" else actor["role"]
@@ -139,7 +142,10 @@ def main():
         else:
             result = inspect()
     elif args.action == "meter":
-        result = report(args.files, root, args.thread, args.start, args.end, instance, args.detail)
+        doc = read(state, instance)
+        floor = doc.get("floors", {}).get(args.thread)
+        result = report(args.files, root, args.thread, args.start, args.end, instance, args.detail,
+                        anchors=[floor["prefix"]] if floor else None)
     elif args.action == "summary":
         budgets = dict(BUDGETS,**settings(state/"settings.json").get("budgets",{}))
         text = sys.stdin.read()
@@ -148,7 +154,8 @@ def main():
             return
         result = summary(text, args.kind, args.start, budgets)
     else:
-        data = json.load(sys.stdin)
+        if args.action != "control":
+            data = json.load(sys.stdin)
         if args.action == "candidate":
             result = {"advice": decide(data, root, instance)}
         else:
@@ -157,8 +164,12 @@ def main():
                 from work import efficiency
                 result=efficiency(data,settings(state/"settings.json"))
             elif args.action=="evidence":
-                from evidence import evaluate
-                result=evaluate(data,settings(state/"settings.json"))
+                if data.get("check") == "current_indexes":
+                    from indexes import inspect
+                    result = inspect(state, instance, settings(state / "settings.json"))
+                else:
+                    from evidence import evaluate
+                    result=evaluate(data,settings(state/"settings.json"))
             elif args.action=="control":
                 result = execute(root,instance,data,args.apply)
             elif args.action=="memory":

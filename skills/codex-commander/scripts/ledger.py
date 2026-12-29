@@ -47,12 +47,18 @@ def same_version(a, b):
     return all(a.get(k) == b.get(k) for k in ("task", "version"))
 
 
-def verify_indexes(d, cfg):
+def verify_indexes(root, d, cfg, actual=None):
+    import indexes
+    if actual is None:
+        actual = indexes.inspect(root / ".commander", d["instance"], cfg)
+    require(not actual["blocked"], "持久化索引缺失、过时或权威依据冲突")
+
     index = d.get("index", {})
     require(
         d.get("indexes_verified") is True
         and same_version(index.get("authoritative", {}), d)
-        and not pointers(index, cfg.get("required_indexes", ("overview", "memory")))["blocked"],
+        and not pointers(index, actual["required"])["blocked"]
+        and all(index["authoritative"].get(k) == actual["authoritative"][k] for k in indexes.FIELDS),
         "缺少权威记录或当前索引过时",
     )
 
@@ -356,8 +362,8 @@ def check_write(root, doc, d, cfg, target):
         require(same_version(other, d) and q != p and q not in p.parents and p not in q.parents, "已有写入或在途需求")
 
 
-def close(doc, d, cfg):
-    verify_indexes(d, cfg)
+def close(root, doc, d, cfg):
+    verify_indexes(root, d, cfg)
     task = d["task"]
     require(doc.get("latest", {}).get(task) == d["version"], "无本轮任务或版本不符")
     require(key(d) not in doc.get("closed", {}), "该版本已收尾")

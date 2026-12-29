@@ -82,7 +82,9 @@ class WindowTest(unittest.TestCase):
         extra = self.root / "next.jsonl"
         extra.write_text(json.dumps(self.meta) + "\n" + json.dumps(tokens(0, 1)) + "\n")
         result = scan([self.path, extra], self.root, "one", "branch", self.cfg)
-        self.assertEqual(result["action"], "handoff_pending")
+        self.assertEqual(result["action"], "verify")
+        self.assertIsNone(result["lock"])
+        self.assertEqual(scan([extra, self.path], self.root, "one", "branch", self.cfg)["action"], "verify")
         result = scan([self.path, self.path], self.root, "one", "branch", self.cfg)
         self.assertEqual(result["action"], "verify")
 

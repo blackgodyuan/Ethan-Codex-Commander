@@ -9,6 +9,7 @@ from control import execute, read, QUESTIONS
 from runtime import scan, fingerprint
 from test_evidence import frozen, spec_for
 from workspace import initialize
+from test_handoff import material
 
 
 class Control(TestCase):
@@ -40,6 +41,7 @@ class Control(TestCase):
             independent=True,
             implementers=["dev"],
         )
+        material(self.state, self.id, new=dict(task="R1", version="c1", evidence="official"))
         self.scope = dict(environment="staging", operation="deploy", target="service")
 
     def state_now(self):
@@ -66,7 +68,28 @@ class Control(TestCase):
             if not (self.root / who).exists():
                 self.log(who, tokens(1))
             data.setdefault("receiver", self.actor_proof(seat.split(":")[0], who, gen))
-        if action in ("take", "confirm", "close"):
+        if seat == "CTRL" and action in ("stop", "receive", "yield", "take", "confirm"):
+            who = data.get("next_owner", "next")
+            if action == "stop":
+                if not (self.root / who).exists():
+                    self.log(who, tokens(1))
+                data.setdefault("receiver", self.actor_proof("CTRL", who, "CTRL-002"))
+            data.setdefault("origin", self.actor_proof("CTRL", "old", "CTRL-001"))
+            for key, value in dict(self.proof, reason="switch", inflight_checked=True, boundaries="scope",
+                                   rollback="pause", pending=[], references={k:"verified-" + k for k in QUESTIONS}).items():
+                data.setdefault(key, value)
+        if action in ("take", "confirm", "close", "stop", "receive", "yield"):
+            if seat != "CTRL":
+                data.setdefault("indexes_verified", True)
+                if action == "stop":
+                    who = data["next_owner"]
+                    if not (self.root / who).exists():
+                        self.log(who, tokens(1))
+                    for k, v in self.proof.items():
+                        data.setdefault(k, v)
+                    data.setdefault("receiver", self.actor_proof(seat, who, seat + "-002"))
+                elif action != "close":
+                    data["next_owner"] = doc["transfers"][data["handoff"]]["next_owner"]
             ref = dict(task=data["task"], version=data["version"], evidence="official")
             data.setdefault("index", dict(authoritative=ref, pointers=dict(overview=ref, memory=ref)))
         if action == "intent" and "QA" in doc["seats"]:
@@ -115,7 +138,7 @@ class Control(TestCase):
             authority_verified=True,
         )
 
-    def stop(self, seat):
+    def stop(self, seat, next_owner="next"):
         self.do(
             "stop",
             seat,
@@ -125,13 +148,13 @@ class Control(TestCase):
             boundaries="scope",
             rollback="pause",
             evidence="index",
-            next_owner="next",
+            next_owner=next_owner,
             inflight_checked=True,
         )
 
     def test_H09(self):
         self.register("REV", "review")
-        self.stop("REV")
+        self.stop("REV", "new")
         proof = dict(self.proof, thread="dev", generation="REV-002", handoff="h")
         for bad in (proof, dict(proof, thread="new", checks={"goal": True})):
             with self.assertRaises(ValueError):
@@ -144,7 +167,7 @@ class Control(TestCase):
         self.stop("CTRL")
         proposals = [
             self.prepare("receive", thread=t, generation="CTRL-002", handoff="h", request=t, **self.proof)
-            for t in ("x", "y")
+            for t in ("next", "y")
         ]
 
         def attempt(d):
@@ -365,7 +388,7 @@ class Control(TestCase):
             **self.scope,
             **self.evidence("QA"),
         )
-        self.stop("OPS")
+        self.stop("OPS", "op2")
         self.do("receive", "OPS", thread="op2", generation="OPS-002", handoff="h", **self.proof)
         self.do("yield", "OPS", handoff="h", stopped=True)
         self.do("take", "OPS", thread="op2", generation="OPS-002", handoff="h")

@@ -50,6 +50,9 @@ def change(root, state, command, cfg, original, apply):
             cfg.pop("use_builtin", None)
         cfg.setdefault("preferences", {})["enabled"] = command == "on"
     validate(cfg)
+    if cfg != json.loads(original):
+        from manage import idle
+        idle(root)
     if apply and cfg != json.loads(original):
         path = state / "settings.json"
         with TemporaryDirectory(dir=state) as temp:

@@ -56,7 +56,10 @@ def discover(directory, dates, thread):
 
 def parse(line):
     require(line.endswith(b"\n"), "日志尾行未完成")
-    e = json.loads(line)
+    def unique(items):
+        require(len(items) == len(dict(items)), "日志存在冲突字段")
+        return dict(items)
+    e = json.loads(line, object_pairs_hook=unique)
     require(
         isinstance(e, dict) and isinstance(e.get("payload"), dict) and isinstance(e.get("type"), str),
         "日志事件格式异常",
@@ -83,9 +86,62 @@ def opened(path, stamp):
                     pass
 
 
+def native_order(heads, stamps, thread):
+    """Ordinal includes the segment header. Offsets count decoded bytes in the parent."""
+    starts, bases = {}, {}
+    for path, header in heads.items():
+        meta, start = header["payload"], header.get("ordinal")
+        require(type(start) is int and start >= 0 and start not in starts, "首段或续段序号缺失、重复或分叉")
+        require("segment_id" not in meta and "parent" not in meta, "两种父链不可混用")
+        starts[start] = path
+        if not start:
+            require("history_base" not in meta, "首段不能有父段")
+            continue
+        base = meta.get("history_base")
+        require(isinstance(base, dict) and base.get("thread_id") == thread
+                and type(base.get("end_ordinal_exclusive")) is int and base["end_ordinal_exclusive"] == start
+                and type(base.get("end_byte_offset")) is int and base["end_byte_offset"] > 0,
+                "原生父段线程、排他上界或字节位置无效")
+        require(set(base) <= {"thread_id", "end_ordinal_exclusive", "end_byte_offset", "prefix_sha256",
+                              "offset_basis"} and base.get("offset_basis", "parent_decoded_bytes") ==
+                "parent_decoded_bytes", "未知父段边界语义")
+        bases[start] = base
+    require(0 in starts, "缺少原生父链首段")
+    sequence = sorted(starts)
+    # A second possible parent, including a discarded suffix of an ancestor,
+    # must not be silently resolved by sorting or by preferring the newest file.
+    parents = {end: [] for end in bases}
+    for start in sequence[:-1]:
+        path = starts[start]
+        possible = {n for n in bases if n > start}
+        max_size = max(bases[n]["end_byte_offset"] for n in possible)
+        size, digest = 0, sha256()
+        with opened(path, stamps[path]) as (stream, _):
+            for number, line in enumerate(stream, start + 1):
+                size += len(line)
+                if size > max_size or not line.endswith(b"\n"):
+                    break
+                digest.update(line)
+                if number in possible and size == bases[number]["end_byte_offset"]:
+                    parents[number].append((start, size, digest.hexdigest()))
+                if size == max_size:
+                    break
+    order = []
+    for i, start in enumerate(sequence):
+        cut = None
+        if i + 1 < len(sequence):
+            end = sequence[i + 1]
+            require(len(parents[end]) == 1 and parents[end][0][0] == start, "父段缺失、截点不符或候选不唯一")
+            _, offset, digest = parents[end][0]
+            require(bases[end].get("prefix_sha256", digest) == digest, "父段前缀摘要不符")
+            cut = dict(lines=end - start, offset=offset, digest=digest)
+        order.append((starts[start], ("ordinal-" + str(start)) if start else None, cut))
+    return order
+
+
 def arrange(paths, root, thread, instance):
     require(paths and thread, "缺会话日志")
-    parts, stamps, seen = {}, {}, set()
+    parts, stamps, seen, heads = {}, {}, set(), {}
     for p in paths:
         stamp = stamps[p] = identity(p)
         key = tuple(stamp[:2])
@@ -93,7 +149,9 @@ def arrange(paths, root, thread, instance):
         seen.add(key)
         with opened(p, stamp) as (source, _):
             head = parse(source.readline())
+        heads[p] = head
         meta = head["payload"]
+        require("history_base" not in head, "父段字段位置异常")
         require(
             head["type"] == "session_meta"
             and meta.get("id") == thread
@@ -139,6 +197,9 @@ def arrange(paths, root, thread, instance):
             continue
         parts[sid if sid is not None else len(parts)] = (p, parent, meta.get("instance"))
     require(len({row[2] for row in parts.values()}) == 1, "段实例不一致")
+    if any("history_base" in h["payload"] or ("ordinal" in h and h["payload"].get("segment_id") is None)
+           for h in heads.values()):
+        return native_order(heads, stamps, thread), stamps, False
     if all(type(k) is int for k in parts):
         return [(p, None, None) for p in paths], stamps, len(paths) > 1
     require(all(isinstance(k, str) for k in parts), "缺少接续元数据")
@@ -170,6 +231,7 @@ def records(paths, root, thread, cursor=None, end=None, instance=None):
     c.update(
         unlinked=legacy, segments=len(order), segment_replays=len(paths) - len(order), excluded_tail_bytes=0
     )
+    require(not legacy, "多段缺父链，不能推算先后或保存新锁")
     # A floor contains decoded byte positions and digests, independent of file
     # identity. A checked full copy may rotate, but it must keep the same past.
     anchors = c.get("anchors", [])
@@ -178,6 +240,7 @@ def records(paths, root, thread, cursor=None, end=None, instance=None):
     require(all(len(prefix) <= len(order) for prefix in anchors), "缺少曾核实的日志末段")
     proof = []
     total = 0
+    responses = {}
     for idx, (path, sid, cut) in enumerate(order, 1):
         stamp = stamps[path]
         positions = {}
@@ -215,6 +278,8 @@ def records(paths, root, thread, cursor=None, end=None, instance=None):
                     remaining -= len(block)
                 if digest.hexdigest() == prev["digest"]:
                     offset, pos = prev["offset"], prev["lines"]
+                    c["ordinal"] = prev.get("ordinal", False)
+                    responses = dict(prev.get("response_digests", {}))
                     c.update(resumed=True, state=prev["state"])
                     total += pos
                     verify_prefix()
@@ -233,8 +298,24 @@ def records(paths, root, thread, cursor=None, end=None, instance=None):
                     c["complete_before_tail"] = [[k,n,o,h] for k,_,n,o,h in proof] + [
                         [sid, pos-1, offset-len(line), digest.hexdigest()]]
                 event = parse(line)
+                if total == 0:
+                    c["ordinal"] = "ordinal" in event
+                if "ordinal" in event:
+                    require(c.get("ordinal"), "全局序号缺首段起点")
+                if c.get("ordinal"):
+                    require(type(event.get("ordinal")) is int and event["ordinal"] == total, "全局序号不连续")
+                require(event.get("thread_id", thread) == thread, "跨线程事件")
+                if instance:
+                    require(event["payload"].get("instance", instance) == instance, "事件实例不符")
                 require((event["type"] == "session_meta") == (pos == 1), "混入其他会话")
                 require(event["payload"].get("thread_id", thread) == thread, "跨线程事件")
+                if event["type"] == "token_usage_record":
+                    payload = event["payload"]
+                    rid = payload.get("response_id")
+                    if isinstance(rid, str) and rid and "usage" in payload:
+                        key = sha256(rid.encode()).hexdigest()
+                        value = sha256(json.dumps(payload["usage"], sort_keys=True).encode()).hexdigest()
+                        require(responses.setdefault(key, value) == value, "重复响应冲突")
                 digest.update(line)
                 verify_prefix()
                 total += 1
@@ -244,12 +325,18 @@ def records(paths, root, thread, cursor=None, end=None, instance=None):
                         [sid, pos, offset, digest.hexdigest()]]
                 if end is None or total <= end:
                     yield event
-                if end and total >= end and idx == len(order):
+                if end and total >= end and idx == len(order) and not c["pending"]:
                     break
             require(not positions, "历史前缀被截断，缺少已核实的位置")
             require(pos and (not cut or (offset == cut["offset"] and pos == cut["lines"])), "父段截点不符或缺少完整记录")
-            if cut and not packed:
-                c["excluded_tail_bytes"] += stamp[2] - offset
+            if cut and "digest" in cut:
+                require(digest.hexdigest() == cut["digest"], "读取时父段前缀发生变化")
+            if cut:
+                if packed:
+                    for block in iter(lambda: source.read(65536), b""):
+                        c["excluded_tail_bytes"] += len(block)
+                else:
+                    c["excluded_tail_bytes"] += stamp[2] - offset
             if idx == len(order) and not packed:
                 c["next"] = dict(
                     file=stamp[:2],
@@ -257,11 +344,13 @@ def records(paths, root, thread, cursor=None, end=None, instance=None):
                     chain=list(proof),
                     offset=offset,
                     digest=digest.hexdigest(),
-                    lines=pos,
+                    lines=pos, ordinal=c.get("ordinal", False), response_digests=responses,
                 )
             proof.append([sid, stamp[:2], pos, offset, digest.hexdigest()])
             c["at"] = [idx, pos]
     require(all(identity(p) == stamps[p] for p in paths), "读取时日志发生变化")
     c["tip"] = sha256(json.dumps(proof).encode()).hexdigest()
     c["lines"] = total
+    c["file_prefix"] = dict(lines=total, segments=len(proof), sha256=sha256(
+        json.dumps([[sid, n, b, h] for sid, _, n, b, h in proof]).encode()).hexdigest())
     c["prefix"] = [[sid, pos, offset, digest] for sid, _, pos, offset, digest in proof]

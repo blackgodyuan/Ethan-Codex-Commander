@@ -187,7 +187,7 @@ class History(TestCase):
         self.log.write_bytes(self.initial + encode([tokens(10, 2), compact(2)]))
         r = self.read(save=True)
         self.assertEqual(r["action"], "handoff_pending")
-        self.assertEqual(r["compactions"], 2)
+        self.assertEqual((r["compactions"], r["lower_bound"], r["count_status"]), (None, 2, "lower_bound"))
         self.assertEqual(self.cursor.read_bytes(), before)
 
     def test_H04_disputed_chain_cannot_create_a_synthetic_lock(self):

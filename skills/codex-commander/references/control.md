@@ -13,13 +13,13 @@ python3 -I -B "$C" evidence --project . < "$REVIEW"
 ```
 
 - 每次携带 identity.json 中的 root、instance。action=status 仅查看在任、授权、候选、在途任务及事务。所有变更先预览，获得原始授权后用同一请求加 --apply。带唯一 request、最新 revision、approval 依据索引、authorized、identity_verified。相同请求只回查进度。版本冲突先重读，禁止自动换号重试。
-- 新登记 schema 为 2。RC.1 的 schema 1 只读。先在旧版核清原在任、历史锁、代次、停写和所有回执，保留恢复点。获准后用 action=upgrade_registry，另带 user_request、authority_verified、history_verified、evidence。核对预览中的 legacy_digest 再应用，旧签收只保留历史，不补造新回执。旧版无机器登记时按原始资料逐个核对 register。
+- 新登记 schema 为 2。v0.5.0-rc.1 的 schema 1 只读。v0.5.2-rc.1 和 v0.5.2-rc.2 已使用 schema 2，无需重复迁移。先在旧版核清原在任、历史锁、代次、停写和所有回执，保留恢复点。获准后用 action=upgrade_registry，另带 user_request、authority_verified、history_verified、evidence。核对预览中的 legacy_digest 再应用，旧签收只保留历史，不补造新回执。旧版无机器登记时按原始资料逐个核对 register。
 - 业务请求另附 seat、thread、generation、authority_verified、task、version。资格材料还含 files 授权文件列表、tip、latest_verified、identity_verified、authority_verified、policy。tip 来自 usage，须独立核实客户端末段。policy 含非负 estimate 和正 reserve，详见[工具说明](tools.md)。小单填 size=small，中单填 medium。恢复还须在 recovery 中绑定 task、version、generation。增援例外另附有效期核实 valid_now 和 approval。失败也可能保留历史下限或锁并更新 revision。
 - mode 使用 user_request、enabled 明确启停。settings.json 的 persistent_mode 默认关闭。停用撤销授权，未完成的工作仍在。register 提供 role、正整数 number、history_verified、locked。常驻 seat 为岗位码，增援用 岗位:唯一标识，另带 temporary 和原 task。登记不是创建会话。
 
 ## 接续
 
-沿用同一 handoff、task、version、approval。接收者尚无业务写权。除了 stop，每一步都须在 receiver 附接收者最新资格材料和代次，程序在目录锁内复查。不能证明可用则保持停接或无写入者，不自动建队、归档或强行重置代次。
+沿用同一 handoff、task、version、approval。接收者尚无业务写权。主控正式 stop 前按[升级与预检手册](handoff-check.md)执行 preflight。主控五步均须附 origin 和 receiver、七问依据、实际索引与原承诺范围。专业角色含候补在 stop 起的每一步都须在 receiver 附接收者最新资格材料和代次。stop 同时提供 receive 所需的授权、独立性和七问材料，绑定唯一 next_owner 和代次，程序在目录锁内复查。不能证明可用则保持停接或无写入者，不自动建队、归档或强行重置代次。
 
 | 动作 | 必查材料 |
 | --- | --- |
@@ -29,7 +29,7 @@ python3 -I -B "$C" evidence --project . < "$REVIEW"
 | take | 指定接收人接任，先只读确认原人已释放 |
 | confirm | 回读 revision、在任及边界，提供 readback、checks、evidence、next_owner。确认后另立新授权 |
 
-checks 必须分别核实 identity、goal、scope、decisions、progress、evidence、next。yield、take、confirm 如有未知操作须提供当前 pending 和 external_checked。take、confirm 和 close 必交 indexes_verified 及 index。index 内 authoritative 包含 task、version、evidence，pointers 每个必查项须与之相符。默认检查 overview 和 memory，可在 settings.json 的 required_indexes 指定非空名称列表。只读 check=pointers 展示缺失和过时项，历史项标 historical。只按授权修正当前指针。
+checks 必须分别核实 identity、goal、scope、decisions、progress、evidence、next。yield、take、confirm 如有未知操作须提供当前 pending 和 external_checked。五步及 close 均必交 indexes_verified 及 index。index 内 authoritative 包含 task、version、evidence，pointers 每个必查项须与之相符。overview 和 memory 必查，项目自定义项追加到 settings.json 的 required_indexes 及权威状态页。check=pointers 仅比较输入。check=current_indexes 实读权威原文、状态页和受管指针。五步和 close 校验持久化结果。[受限操作](handoff-check.md)中的 repair_indexes、maintain_memory_index 和 reassign_receiver 有各自的执行者和独立批准，不互相授权。历史不得冒充当前结论。
 
 ## 任务及候选
 
