@@ -57,7 +57,7 @@ class ManagementTest(unittest.TestCase):
         shutil.rmtree(self.source)
         doctor = json.loads(self.routed("检查主控模式", [str(WORKSPACE), "doctor", "--project", "."]))
         self.assertTrue(doctor["offline_uninstall"])
-        self.assertEqual(doctor["version"], "0.4.0")
+        self.assertEqual(doctor["version"], "0.5.0")
         self.assertEqual(doctor["installation"], "verified")
         extra = b"Added later\r\n"
         self.guide.write_bytes(self.guide.read_bytes() + extra)
@@ -67,6 +67,24 @@ class ManagementTest(unittest.TestCase):
         self.assertFalse(self.dest.exists())
         self.assertEqual(self.guide.read_bytes(), original + extra)
         self.assertEqual(contents(self.state), records)
+
+    def test_rc2_upgrade_requires_opt_in_and_preserves_state(self):
+        self.setup_project()
+        marker = self.dest / ".commander-install.json"
+        manifest = json.loads(marker.read_bytes())
+        manifest["version"] = "0.5.0-rc.2"
+        marker.write_text(json.dumps(manifest), encoding="utf-8")
+        before = contents(self.target)
+        self.cli(self.installer, "install", "--init", "--apply", ok=False)
+        self.cli(self.installer, "install", "--upgrade", "--init")
+        self.assertEqual(before, contents(self.target))
+        self.cli(self.installer, "install", "--upgrade", "--init", "--apply")
+        self.assertEqual(json.loads(marker.read_bytes())["version"], "0.5.0")
+        point, = (self.state / "recovery").iterdir()
+        self.assertEqual(json.loads((point / REL / marker.name).read_bytes()), manifest)
+        for path, data in before.items():
+            if path.parts[0] == ".commander" or path == Path("AGENTS.md"):
+                self.assertEqual((self.target / path).read_bytes(), data)
 
     def test_preview_install_and_uninstall_are_read_only(self):
         self.cli(self.installer, "install", "--init")

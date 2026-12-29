@@ -210,16 +210,20 @@ class Runtime(TestCase):
 
     def test_rollup_skips_unknown_and_refuses_overlap(self):
         from meter import rollup
-        row = dict(role="FE", thread="one", start=0, end=4, attributed=True,
-                   tokens=value(1), stage="dev", run="R1")
-        second = dict(row, start=4, end=11, stage="fix")
+        rows = [sample(1), sample(2)]
+        for row in rows:
+            row["payload"]["info"]["total_token_usage"]["reasoning_output_tokens"] = 0
+        self.write(*rows)
+        meta = dict(role="FE", thread="one", attributed=True, run="R1")
+        row = dict(report([self.path], self.root, "one", 0, 2), stage="dev", **meta)
+        second = dict(report([self.path], self.root, "one", 2, 3), stage="fix", **meta)
         obj = dict(run="R1", entries=[row, second, dict(run="R1", attributed=False)])
         summary1 = rollup(obj)
         self.assertEqual(summary1['incomplete_rows'], [3])
         self.assertEqual(summary1['roles']['FE']['total_tokens'], 22)
         self.assertEqual(summary1['measured']['uncached_input_tokens'], 4)
         self.assertEqual(summary1['stages']['fix']['output_tokens'], 1)
-        second.update(start=3)
+        second.update(start=1)
         with self.assertRaises(ValueError):
             rollup(obj)
 

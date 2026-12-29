@@ -139,6 +139,14 @@ def main():
         elif cmd != "show":
             sub.add_argument("--apply", action="store_true")
     args = parser.parse_args()
+    from manage import exclusive
+    from contextlib import nullcontext
+    root=verify(args.project)
+    with exclusive(root) if getattr(args,"apply",False) else nullcontext():
+        run(args)
+
+
+def run(args):
     root = verify(args.project)
     require(status(root) == "ready", "需要先初始化当前项目")
     state = root / ".commander"

@@ -1,6 +1,10 @@
 # Ethan Codex Commander
 
-**v0.4.0** · 项目级 Codex Skill · Python 3.9+ 标准库 · 已在 macOS 验证
+**v0.5.0 · 正式版** · 项目级 Codex Skill · Python 3.9+ 标准库 · macOS 本地测试
+
+[下载 v0.5.0 和 SHA-256](https://github.com/blackgodyuan/Ethan-Codex-Commander/releases/tag/v0.5.0) · [更新记录](CHANGELOG.md) · [受控操作和签收](skills/codex-commander/references/control.md) · [运行复盘与反馈](#运行复盘与反馈)
+
+**升级前请先停写并备份。** 现有项目不会自动更新。已有控制登记或游标时可能无法直接回退到旧程序。先看[升级与卸载](#升级与卸载)。桌面端日志结构、自然压缩、跨会话调度和长期运行仍需在目标环境核实。缺少可靠证据时暂停相关操作。
 
 在 Codex 中打开**你要使用的项目根目录**，发送一句话。安装时由 Codex 获取框架、检查项目、写入启动入口、初始化空白记录并验证。卸载时使用项目自带的卸载程序，原下载目录已删除也能用。
 
@@ -18,7 +22,11 @@
 
 主控先核实项目和会话能力。你也可以把启动语和需求一起发出，例如「启用主控模式，先给我一份补充 README 示例的拆分清单，等我确认后再执行」。安装不会预建角色会话或继承业务授权。
 
-如需指定本版，可直接说“请按仓库 README 把当前项目的 Codex Commander 更新到 v0.4.0，保留已有偏好和运行记录”。默认稳定版与明确指定的标签要分开核对。
+已有安装时可在目标项目中发送以下更新指令。
+
+```text
+请按 https://github.com/blackgodyuan/Ethan-Codex-Commander 的 README 将本项目的 Codex Commander 升级到 v0.5.0。先核实版本、在途任务和自定义规则，备份入口、Skill 和私有记录，预览无冲突后执行升级并运行 doctor，报告结果和回退限制。保留已有偏好和历史，不接管业务或发布。
+```
 
 ## 第一次启用与领域分析
 
@@ -58,7 +66,7 @@ v0.2.0 起支持离线卸载。它只移除项目级 Skill 和 `AGENTS.md` 中�
 | 更新主控模式 | 获取新版本，核对后更新受管理文件，保留本地配置与历史 |
 | 只预览卸载主控模式，不执行 | 列出拟移除的内容，不写入项目 |
 
-**已有 v0.1.0、v0.2.0 或 v0.3.0 的用户**可以发送「请按 https://github.com/blackgodyuan/Ethan-Codex-Commander 的 README 将当前项目的主控模式升级到最新版」。升级会替换旧的托管启动段，同时安装离线卸载程序。若只想移除旧版，按[旧版卸载](#旧版卸载)操作。
+**已有 v0.1.0 至 v0.4.0 的用户**可以发送「请按 https://github.com/blackgodyuan/Ethan-Codex-Commander 的 README 将当前项目的主控模式升级到最新版」。升级会替换旧的托管启动段，同时安装离线卸载程序。若只想移除旧版，按[旧版卸载](#旧版卸载)操作。
 
 一句话操作依靠 Codex 读取安装说明或项目入口。首次安装和在线更新需要访问仓库。客户端可能要求批准网络或文件操作。目标不明确、已有规则冲突或文件被手动改动时会停下说明。不会修改全局配置。
 
@@ -69,11 +77,11 @@ v0.2.0 起支持离线卸载。它只移除项目级 Skill 和 `AGENTS.md` 中�
 仅当用户本人明确要求安装、更新或卸载时执行对应操作。阅读、提问、引用示例或否定句不授权写入。无需用户填写本机路径。只处理用户指定的当前项目，不要提交、推送、建会话或接管业务。
 
 1. 确认当前会话所属的实际目标项目根目录。Git 项目使用仓库根。先检查 Python 版本、项目规范、原有改动和是否有冲突或其他写入。多项目或目标不明确时先核实。不要以下载目录代替用户的项目。
-2. **全新安装或更新**时，从本仓库取得源码并放在项目外的独立临时目录。优先核对[最新正式发布](https://github.com/blackgodyuan/Ethan-Codex-Commander/releases/latest)与版本标签，排除草稿、预发布和 dev。客户指定版本时核对指定标签。下面示例固定使用本版稳定标签，若最新正式版更新则使用对应标签及其说明。若尚无正式 Release，可用与稳定 main 的 README 明确对应且已核实的版本标签。无法核实来源、版本或完整性则停止，不自动改用开发分支。检查来源和脚本，进入目标项目根目录，将 `SRC` 设为包含 `commander.py` 的实际源码目录的绝对路径。以下为首次安装的完整示例，在目标项目中运行，保持同一个终端上下文。
+2. **全新安装或更新**时，从本仓库取得源码并放在项目外的独立临时目录。优先核对[最新正式发布](https://github.com/blackgodyuan/Ethan-Codex-Commander/releases/latest)与版本标签，排除草稿、预发布和 dev。客户指定版本时核对指定标签。下面示例固定使用 v0.5.0 正式标签，若最新正式版更新则使用对应标签及其说明。若尚无正式 Release，可用与稳定 main 的 README 明确对应且已核实的版本标签。无法核实来源、版本或完整性则停止，不自动改用开发分支。检查来源和脚本，进入目标项目根目录，将 `SRC` 设为包含 `commander.py` 的实际源码目录的绝对路径。以下为首次安装的完整示例，在目标项目中运行，保持同一个终端上下文。
 
 ```sh
 SRC="$(mktemp -d)" &&
-  git clone --depth 1 --branch v0.4.0 https://github.com/blackgodyuan/Ethan-Codex-Commander.git "$SRC" &&
+  git clone --depth 1 --branch v0.5.0 https://github.com/blackgodyuan/Ethan-Codex-Commander.git "$SRC" &&
   python3 -I -B "$SRC/commander.py" install --init --apply
 ```
 
@@ -88,12 +96,15 @@ SRC="$(mktemp -d)" &&
 ### 1. 获取源码
 
 ```sh
-git clone --branch v0.4.0 https://github.com/blackgodyuan/Ethan-Codex-Commander.git
-cd Ethan-Codex-Commander
+# 将本版 Release 的安装包和同名 .sha256 文件放在当前目录
+shasum -a 256 -c codex-commander-0.5.0.zip.sha256 &&
+  unzip codex-commander-0.5.0.zip &&
+  cd codex-commander || exit 1
 python3 --version
+python3 -I -B commander.py --help
 ```
 
-也可[下载本版标签源码](https://github.com/blackgodyuan/Ethan-Codex-Commander/archive/refs/tags/v0.4.0.zip)，解压后进入含 `commander.py` 的目录。
+核对版本为 0.5.0。受控写入依赖本机 POSIX 目录互斥。没有可靠互斥时仅做只读诊断。
 
 ### 2. 创建练习项目并预览
 
@@ -212,17 +223,36 @@ python3 -I -B "$D" stats --last 10
 
 ### 升级
 
-从 v0.1.0、v0.2.0 或 v0.3.0 升级时先结束在途写入，保全旧源码版本和当前项目私有记录。核对项目归属和安装差异，预览无误后执行。跨版本升级已初始化项目时，安装器在本地 recovery 下核验并保留旧入口、原 Skill、身份和配置副本。旧项目缺少 role_compactions 时读取本版岗位默认值，已有交接线、主控额度、偏好、锁定、历史身份和运行记录保留。新额度不能解除原有锁定。旧项目索引在首次获准维护时补齐，不重建身份，不批量回填或归档。
+从 v0.1.0、v0.2.0、v0.3.0、v0.4.0 或本地 RC.1、RC.2 升级时先结束在途写入，在项目外私有目录备份旧源码、`AGENTS.md`、`.agents/skills/codex-commander/` 和完整的 `.commander/`。核对项目归属和安装差异，预览无误后执行。跨版本升级已初始化项目时，安装器在本地 recovery 下核验并保留旧入口、原 Skill、身份和配置副本。旧项目缺少 role_compactions 时读取本版岗位默认值，已有交接线、主控额度、偏好、锁定、历史身份和运行记录保留。新额度不能解除原有锁定。旧项目索引在首次获准维护时补齐，不重建身份，不批量回填或归档。
 
 ```sh
 PROJECT="../my-project"
-python3 -I -B commander.py install --upgrade --init --project "$PROJECT" &&
-  python3 -I -B commander.py install --upgrade --init --project "$PROJECT" --apply
+python3 -I -B commander.py install --upgrade --init --project "$PROJECT"
+```
+
+核对预览、项目归属与备份，确认无冲突并取得执行授权后，再运行升级和诊断。
+
+```sh
+python3 -I -B commander.py install --upgrade --init --project "$PROJECT" --apply &&
+  python3 -I -B "$PROJECT/.agents/skills/codex-commander/scripts/workspace.py" doctor --project "$PROJECT"
 ```
 
 ### 回退
 
-安装过程中校验失败时保留原有记录并回滚托管替换。成功升级后若要降级，先取得明确授权，停止写入，保留最新记录和当前源码。在独立环境以合成项目验证目标旧版本，再用当前版本离线卸载托管入口，核对其余规则和数据仍在，从可信旧标签重新安装旧版并运行其 doctor。不要用旧安装器直接覆盖新入口。原始恢复点供差异核对，勿整份覆盖后来修改的规则或复制其他项目身份。未能恢复时保留两版证据停止操作。
+先停写、核实登记、保留当前源码和完整最新私有记录。普通异常执行托管回滚。若进程被中断，保留 .commander-stage-*，从独立的 v0.5.0 源码目录执行以下只读检查。只选择对应的命令。
+
+```sh
+python3 -I -B commander.py repair --project "$PROJECT"
+python3 -I -B commander.py rollback --project "$PROJECT" --point "$POINT"
+```
+
+repair 只处理唯一可核验的中断事务。rollback 使用升级时生成的恢复点目录名 POINT。先比较实例、安装清单、配置和非托管区。明确获准后给相应命令加 --apply，完成后运行旧版本的 doctor。升级不改写现有配置，回退要求现配置仍等于快照，保留非托管规则及新增运行记录。发现 control.json、游标或配置变化则拒绝激活旧版，只读隔离。不得删锁、卸载重装旧版绕过保护或整份回填旧数据。多事务、手改、日志缺失、旧版不识别的新历史、执行冲突先人工核对。清理中断遗留的 .commander-cleanup-* 和已恢复的 .commander-repaired-* 含私有现场，禁止提交或分发。
+
+v0.5.0 的控制登记和游标格式均为 2，设置格式仍为 1。旧控制登记默认只读。已存在的 control.json 随升级恢复点保留副本。显式升级前先核对真实历史和未结任务，按[迁移步骤](skills/codex-commander/references/control.md)预览 upgrade_registry 并核实摘要，旧签收不能直接放行。缺少历史位置的旧游标进入待核。先将旧汇总按授权日志重算。新旧程序集不得同时调度。写入需要本地目录互斥，安装入口的安全替换还需要硬链接支持。
+
+规则或 Skill 有并发修改时程序保留双方，先分别导出及核实差异，未经授权不覆盖。准备阶段中断且没有事务日志时，repair 仅隔离确认尚未替换的准备目录。记忆写入未结时先预览 repair_memory，若移动旧文件后中断，restore 仅从事务中校验过的旧备份还原，不覆盖新内容。请勿手编 control.json。发现 control-conflict-*.json 时保留双方，暂停业务操作与维护，由项目负责人按原授权核实登记与在途回执。目录锁只约束使用同一协议的进程，无法保证外部编辑器的任意并发写入安全。实际客户端在途状态和旧版自由文本仍要人工核实。
+
+升级不自动建立机器登记。先核实历史在任、授权、人员代次、交接锁、在途结果，再按[受控操作](skills/codex-commander/references/control.md)迁入。配置 persistent_mode 默认为 false，改为 true 后仍需本人明确启用。偏好、模型和压缩限额不因升级而重设。
 
 ### 离线卸载
 
@@ -253,6 +283,21 @@ python3 -I -B commander.py uninstall --project "$PROJECT" --apply
 | 项目移动后绑定不匹配 | 暂停派单。核实项目身份，备份旧记录后再单独初始化，仅迁入已核实的必要资料 |
 | 客户端缺少会话工具 | 使用拆分清单与人工交接，相关自动操作保留为待办 |
 
+## 运行复盘与反馈
+
+先在项目内核对同一任务和版本的证据。需要排查时，可以发送下面这段请求。
+
+```text
+请只读复盘本轮 Commander 运行。核对异常、重复读取与实跑、压缩与接续、岗位分工、验收和外部操作。区分程序、Skill、配置、客户端及项目规则的责任。只输出脱敏 Markdown 草稿，不修改文件、不发送反馈、不重放外部动作。缺失依据标注未知。
+```
+
+建议在草稿中保留以下信息，由使用者复核后自行决定是否分享。
+
+- Commander、Python、操作系统和客户端版本，首次安装或升级路径。
+- 最小复现步骤、预期、实际结果、发生频率及影响。使用合成示例和角色代号。
+- 如涉及接续，列出已核实的窗口、压缩次数、锁定和恢复结果。如涉及重复工作，区分计划、派发、实跑和复核。Token 仅提供可核实的汇总和缺口。
+- 遇到外部操作回执不明时先查状态，暂停重试。保留本机原始证据，不上传日志、私有目录、完整路径、真实会话标识、凭据、客户数据或未脱敏截图。
+
 ## 本地验证与打包
 
 在框架源码目录运行。
@@ -262,4 +307,10 @@ python3 -B -m unittest discover -s tests -v
 python3 -B package.py
 ```
 
-测试使用临时项目和合成日志，覆盖安装、升级、卸载、项目隔离、阈值计算与归档判断。真实客户端的派单、自然压缩、并发重入和归档仍需在独立项目中验证。打包器按固定文件清单生成 `dist/codex-commander-0.4.0.zip` 并输出 SHA-256 和同名 `.zip.sha256` 文件。用 `shasum -a 256 -c codex-commander-0.4.0.zip.sha256` 在包所在目录验证自建发行包。GitHub 自动生成的标签源码包不适用此摘要。
+测试使用临时项目和合成日志，覆盖安装、升级、卸载、项目隔离、阈值计算与归档判断。真实客户端的派单、自然压缩、并发重入和归档仍需在独立项目中验证。打包器按固定文件清单生成 `dist/codex-commander-0.5.0.zip` 并输出 SHA-256 和同名 `.zip.sha256` 文件。用 `shasum -a 256 -c codex-commander-0.5.0.zip.sha256` 在包所在目录验证自建发行包。GitHub 自动生成的标签源码包不适用此摘要。
+
+## 配对试验
+
+运行 `python3 -B benchmark.py` 生成离线采集计划。冷启动、预热各至少三对，交替顺序。用相同合成项目和已知缺陷、角色、模型、思考等级、工具、任务与权限，关闭真实外部写。每行按计划填写 old 和 candidate 两个对象。两者填写计划列出的条件、指标、零容忍错误数、用例 cases、检出 detected、分角色总量 roles。complete 和 overheads_included 只有在全队交接、恢复、复核、缓存重建及异常都计入时才填真。handoff_tokens、recovery_tokens 和 review_tokens 已在总量内。等待以次数计，耗时用秒，缓存属于输入，推理属于输出。
+
+运行 `python3 -B benchmark.py paired.json` 校验并输出逐对差、比例、最小值、中位数、最大值。旧值为零不报降幅。缺陷漏检、角色降级、错派、重复写入、独立性或归属异常应终止比较。未采集可比模型数据时不宣称节省比例。测试中的合成数据仅验证计算。

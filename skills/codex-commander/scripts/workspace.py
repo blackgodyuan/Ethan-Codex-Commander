@@ -26,6 +26,7 @@ def verify(project):
     root = project_dir(project)
     require(root / REL == HERE, "必须执行本项目安装的副本")
     require(not (root / "AGENTS.override.md").exists(), "项目入口存在覆盖指令")
+    require(not list(root.glob(".commander-stage-*")), "安装事务中断，先预览 repair")
     installation = snapshot(root).manifest
     require(installation and installation.get("version") == VERSION, "安装版本异常")
     return root
@@ -74,6 +75,20 @@ def validate(data):
     require(isinstance(limits, dict) and set(limits) <= set(ROLES[1:])
             and all(type(n) is int and 0 <= n <= 10 for n in limits.values()), "角色压缩配置异常")
     require(type(data.get("guide_shown", False)) is bool, "引导记录异常")
+    require(type(data.get("persistent_mode",False)) is bool,"持续模式策略必须为布尔值")
+    from work import BUDGETS
+    for name,allowed in (("budgets",BUDGETS),("feedback",("wait","read","retry","screenshot"))):
+        table=data.get(name,{})
+        require(isinstance(table,dict) and all(k in allowed and type(v) is int and v>0
+                for k,v in table.items()), "预算或提示配置异常")
+    indexes = data.get("required_indexes", ["overview", "memory"])
+    require(isinstance(indexes, list) and indexes and all(isinstance(i, str) and i.strip() for i in indexes)
+            and len(set(indexes)) == len(indexes), "必查索引配置异常")
+    roots = data.get("write_roots", {})
+    require(isinstance(roots, dict) and set(roots) <= set(ROLES) and all(
+        isinstance(items, list) and all(isinstance(item, str) and item.strip() and not Path(item).is_absolute()
+        and ".." not in Path(item).parts and Path(item).parts for item in items) for items in roots.values()),
+        "写域配置异常")
     preferences(data)
     return data
 
@@ -136,15 +151,22 @@ def main():
     result = status(root)
     if args.command == "init" and result == "uninitialized":
         if args.apply:
-            initialize(root)
-            result = status(root)
+            from manage import exclusive,idle
+            with exclusive(root):
+                idle(root)
+                initialize(root)
+                result = status(root)
         else:
             print("只读预览 · 将创建 .commander/，无在任主控，不创建会话")
     details = {}
     if result == "ready":
         config = settings(root / ".commander/settings.json")
         prefs = preferences(config)
-        details = {"guide_pending": not config.get("guide_shown", False),
+        from control import read
+        ident=json.loads((root/".commander/identity.json").read_bytes())
+        control=read(root/".commander",ident["instance"])
+        details = {"enabled":control["enabled"],"revision":control["revision"],
+                   "persistent":control.get("persistent",False),"guide_pending": not config.get("guide_shown", False),
                    "preferences_enabled": prefs["enabled"], "preferences_source": prefs["source"]}
     print(json.dumps({**details, "root": str(root), "version": VERSION, "installation": "verified", "state": result,
                       "offline_uninstall": True,

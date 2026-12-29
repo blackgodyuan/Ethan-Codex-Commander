@@ -7,9 +7,30 @@ from commander import SKILL, VERSION
 
 ROOT = Path(__file__).resolve().parent
 
-TOP = ["CHANGELOG.md", "tests/test_domains.py", "README.md", ".gitignore", "commander.py", "package.py",
-       "commander-playground/README.md", "tests/test_checks.py", "tests/test_workspace.py",
-       "tests/test_management.py", "tests/test_runtime.py", "tests/test_upgrade.py"]
+TOP = [
+    "CHANGELOG.md",
+    "tests/test_domains.py",
+    "README.md",
+    ".gitignore",
+    "commander.py",
+    "package.py",
+    "commander-playground/README.md",
+    "tests/test_checks.py",
+    "tests/test_workspace.py",
+    "tests/test_management.py",
+    "tests/test_runtime.py",
+    "tests/test_upgrade.py",
+    "tests/test_chain.py",
+    "tests/test_control.py",
+    "tests/test_gates_rc2.py",
+    "tests/test_maintenance_rc2.py",
+    "tests/test_history_rc2.py",
+    "tests/test_meter_rc2.py",
+    "tests/test_evidence.py",
+    "tests/test_lifecycle.py",
+    "tests/upgrade_matrix.py",
+    "benchmark.py",
+]
 
 
 def build():

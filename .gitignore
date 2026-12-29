@@ -18,3 +18,5 @@ dist/
 .commander-init-*/
 .commander-stage-*/
 .agents/
+.commander-repaired-*/
+.commander-cleanup-*/

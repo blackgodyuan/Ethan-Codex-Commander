@@ -1,14 +1,17 @@
 """Project-scoped ownership checks and offline removal, shared with the installer."""
 import argparse
+from contextlib import contextmanager, nullcontext
+import os
 from hashlib import sha256
 import json
 from pathlib import Path
 import shutil
 import sys
-from tempfile import TemporaryDirectory
+import uuid
+from tempfile import mkdtemp
 from typing import NamedTuple, Optional
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 REL = Path(".agents/skills/codex-commander")
 MANIFEST = ".commander-install.json"
 BEGIN = "<!-- codex-commander:begin -->"
@@ -35,8 +38,84 @@ V3 = V2.replace(END, """- 仅在明确管理 Commander 的领域、战队、角�
 """ + END)
 
 
-ROUTE = V3.replace(END, """- 查看本轮 Token、验收差异或任务偏离时按 Skill 的用量与汇报规则，只读核对当前项目证据，不启用调度。
+V4 = V3.replace(END, """- 查看本轮 Token、验收差异或任务偏离时按 Skill 的用量与汇报规则，只读核对当前项目证据，不启用调度。
 """ + END)
+
+
+ROUTE = V4.replace("和普通开发均不触发","和未启用持续模式时的普通开发均不触发").replace(END, """- 已明确启用持续模式的项目，后续业务任务先读 Skill 并只读核验 control 状态。停用请求只按本人指令处理。在任、派单、写入及发布分别核验。接续不自动归档。
+""" + END)
+
+
+@contextmanager
+def exclusive(root):
+    """Serialize cooperating processes without creating a lock file on reads."""
+    try:
+        import fcntl
+    except ImportError:
+        raise ValueError("缺少本地目录互斥能力，受控变更暂停")
+    fd = os.open(root, os.O_RDONLY)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise ValueError("项目正在写入或不支持目录互斥，只读复核")
+        yield
+    finally:
+        os.close(fd)
+
+
+def idle(root, *, repairing=False):
+    """Stopping scheduling is not proof that an outstanding operation finished."""
+    if not repairing:
+        check(not list(root.glob(".commander-stage-*")), "有中断的安装事务，先预览 repair")
+    state = root / ".commander"
+    reg = state / "control.json"
+    check(not state.is_symlink() and not reg.is_symlink(), "控制登记路径异常")
+    check(not list(state.glob("control-conflict-*.json")), "控制登记冲突，暂缓维护")
+    pending = state / "memory-pending.json"
+    check(not pending.is_symlink() and not pending.exists(), "记忆事务待恢复，暂缓维护")
+    if not reg.exists():
+        legacy = state / "controller-state.md"
+        check(not legacy.is_symlink(), "旧版控制索引路径异常")
+        if legacy.is_file():
+            # Only the two current-status tables in the distributed legacy templates
+            # have defined columns. Free-form history must be verified by the operator.
+            section = None
+            for raw in legacy.read_text(encoding="utf-8").splitlines():
+                line = raw.strip()
+                if line.startswith("#"):
+                    section = line.lstrip("#").strip()
+                if section not in ("调度权", "活动需求") or not line.startswith("|"):
+                    continue
+                cells = [x.strip() for x in line.strip("|").split("|")]
+                if cells[0] in ("主控编号", "编号与记录") or set(cells[0]) <= {"-", ":"}:
+                    continue
+                closed = {"已验收", "已关闭", "已完成", "已交接", "complete", "closed", "done"}
+                if section == "调度权":
+                    closed.update(("在任", "active", "空闲", "idle"))
+                check(len(cells) >= 4 and cells[3].lower() in closed,
+                      "旧版调度权或活动需求尚未收尾，先核对在途任务与交接")
+        return
+    check(not (state / "identity.json").is_symlink(), "实例路径异常")
+    doc = json.loads(reg.read_bytes())
+    check(doc["schema"] in (1, 2) and doc["instance"] == json.loads(
+        (state / "identity.json").read_bytes())["instance"], "控制登记版本或实例不符")
+    check(all(a["status"] == "active" for a in doc["seats"].values())
+          and all(x["phase"] == "complete" for x in doc["transfers"].values())
+          and all(g["active"] is False for g in doc["grants"].values())
+          and all(r["state"] == "not_applied" or (r["state"] == "done" and r.get("review"))
+                  for r in doc["operations"].values())
+          and all(x["state"] in ("done", "cancelled") for key in ("writes", "jobs")
+                  for x in doc.get(key, {}).values()),
+          "存在未完成交接、未关闭授权、在途操作或未复核记录，暂缓维护")
+    if doc["schema"] == 1:
+        open_tasks = set()
+        for row in doc["history"]:
+            if row["action"] in ("write", "dispatch"):
+                open_tasks.add(row["task"])
+            if row["action"] == "close":
+                open_tasks.discard(row["task"])
+        check(not open_tasks, "旧版仍有未收尾的派单或写入，先核实并关闭原任务")
 
 
 class Snapshot(NamedTuple):
@@ -104,7 +183,8 @@ def snapshot(root):
           and hashes == manifest.get("files"), "已安装 Skill 有本地改动，请先备份和核对")
     block = manifest.get("block")
     version = manifest.get("version", "legacy")
-    require_version = {"legacy": LEGACY, "0.2.0": V2, "0.3.0": V3, VERSION: ROUTE}
+    require_version = {"legacy": LEGACY, "0.2.0": V2, "0.3.0": V3, "0.4.0": V4, "0.5.0-rc.1": ROUTE,
+                       "0.5.0-rc.2": ROUTE, VERSION: ROUTE}
     check(isinstance(version, str) and version in require_version
           and (version != "legacy" or "version" not in manifest), "无法核实安装版本，停止覆盖")
     known = [block_for(require_version[version], prefix, nl)
@@ -115,15 +195,111 @@ def snapshot(root):
     return Snapshot(original, manifest)
 
 
-def replace(root, before, after, source=None, finish=None):
-    """Stage in the project, recheck ownership, and keep originals through verification."""
+def checksum(data):
+    return sha256(data).hexdigest() if data is not None else None
+
+
+def publish_file(src, target):
+    # link creates only if absent. A late editor can never be overwritten by rename.
+    check(src.is_file() and not src.is_symlink(), "待写规则必须是普通文件")
+    os.link(src, target)
+    src.unlink()
+
+
+def restore(root, stage, apply):
+    """Verify the live tree and backups before moving anything. Preserve conflicts."""
+    check(not stage.is_symlink() and stage.is_dir() and not any(x.is_symlink() for x in stage.rglob("*")),
+          "恢复路径异常")
+    journal = stage / "transaction.json"
+    if not journal.exists():
+        # A crash during copy/staging precedes all renames. Never discard unidentified backups.
+        check(all(x.name in ("new", "next.md", "journal.tmp", "link-test") for x in stage.iterdir()),
+              "事务记录缺失且存在未知备份，保留现场，先核对归属")
+        snapshot(project_dir(root))
+        return "隔离未开始替换的准备目录，保留现场"
+
+    j = json.loads(journal.read_bytes())
+    check(j["root"] == str(root) and j["schema"] == 1, "安装事务归属不符")
     dest, guide = root / REL, root / "AGENTS.md"
-    with TemporaryDirectory(dir=root, prefix=".commander-stage-") as temp:
-        stage = Path(temp)
-        new, old = stage / "new", stage / "old"
-        pending, backup = stage / "next.md", stage / "original.md"
+    old, original = stage / "old", stage / "original.md"
+
+    def manifest(folder):
+        if not folder.exists():
+            return None
+        marker = folder / MANIFEST
+        check(marker.is_file() and not marker.is_symlink(), "托管归属不明")
+        m = json.loads(marker.read_bytes())
+        check(inspect_tree(folder, True) == m["files"], "托管区有变化，停止恢复")
+        return m
+
+    def digest(path):
+        check(not path.is_symlink(), "规则路径异常")
+        return checksum(path.read_bytes() if path.exists() else None)
+
+    project_dir(root)
+    current, current_hash = manifest(dest), digest(guide)
+    ready = stage / "ready"
+    if ready.exists():
+        check(current == j["after"] and current_hash == j["guide_after"], "写入后有并发修改，保留现场")
+    check(current in (j["before"], j["after"], None)
+          and current_hash in (j["guide_before"], j["guide_after"], None),
+          "出现新的用户修改，禁止覆盖")
+    if current != j["before"] or old.exists():
+        check(manifest(old) == j["before"], "旧版托管文件缺失或有改动，保留现场")
+    if current_hash != j["guide_before"] or original.exists():
+        check(digest(original) == j["guide_before"], "原始规则缺失或有改动，保留现场")
+    if apply:
+        ready.unlink(missing_ok=True)
+        if current != j["before"]:
+            if dest.exists():
+                interrupted = stage / "interrupted"
+                check(not interrupted.exists(), "中断备份已存在")
+                dest.rename(interrupted)
+                check(manifest(interrupted) == current, "恢复时托管文件变化，保留现场")
+            if j["before"]:
+                check(not dest.exists(), "托管目录已出现新文件")
+                old.rename(dest)
+        if current_hash != j["guide_before"]:
+            if guide.exists():
+                interrupted = stage / "interrupted.md"
+                check(not interrupted.exists(), "中断备份已存在")
+                guide.rename(interrupted)
+                if digest(interrupted) != current_hash:
+                    publish_file(interrupted, guide)
+                    raise ValueError("恢复时用户规则变化，保留现场")
+            if j["guide_before"]:
+                publish_file(original, guide)
+        # An editor may still hold a descriptor to a moved inode.
+        if (stage / "interrupted.md").exists():
+            check(digest(stage / "interrupted.md") == j["guide_after"], "回滚中规则被编辑，保留现场")
+        if (stage / "interrupted").exists():
+            check(manifest(stage / "interrupted") == j["after"], "回滚中托管区被编辑，保留现场")
+        restored = snapshot(project_dir(root))
+        check(restored.manifest == j["before"] and checksum(restored.guide) == j["guide_before"],
+              "恢复核对失败，保留现场")
+    return "恢复中断前托管区，保留运行数据与中断现场"
+
+
+def retire(stage):
+    # Cleanup must not look like a live, partially committed transaction on restart.
+    done = stage.parent / (".commander-cleanup-" + uuid.uuid4().hex)
+    stage.rename(done)
+    shutil.rmtree(done, ignore_errors=True)
+
+
+def replace(root, before, after, source=None, finish=None):
+    """Keep both sides of a contested maintenance transaction for manual reconciliation."""
+    dest, guide = root / REL, root / "AGENTS.md"
+    stage = Path(mkdtemp(dir=root, prefix=".commander-stage-"))
+    new, old = stage / "new", stage / "old"
+    pending, backup = stage / "next.md", stage / "original.md"
+    journal = stage / "transaction.json"
+    try:
         if after.manifest:
             shutil.copytree(source, new, symlinks=True)
+            if (new / MANIFEST).is_file() and not (new / MANIFEST).is_symlink():
+                check(json.loads((new / MANIFEST).read_bytes()) == after.manifest, "恢复清单不匹配")
+                (new / MANIFEST).unlink()
             check(inspect_tree(new) == after.manifest["files"], "准备安装时发现源文件变化")
             (new / MANIFEST).write_text(json.dumps(after.manifest, ensure_ascii=False, indent=2) + "\n",
                                         encoding="utf-8")
@@ -132,34 +308,54 @@ def replace(root, before, after, source=None, finish=None):
             pending.write_bytes(after.guide)
             if before.guide is not None:
                 shutil.copymode(guide, pending)
+        idle(root, repairing=True)
         check(snapshot(project_dir(root)) == before, "操作期间项目已变化")
+        data = dict(schema=1, root=str(root), before=before.manifest, after=after.manifest,
+                    guide_before=checksum(before.guide), guide_after=checksum(after.guide))
+        temp = stage / "journal.tmp"
+        with temp.open("x", encoding="utf-8") as out:
+            json.dump(data, out)
+            out.flush()
+            os.fsync(out.fileno())
+        if edit:
+            # Check atomic no-clobber support before moving either live file.
+            probe = stage / "link-test"
+            os.link(temp, probe)
+            probe.unlink()
+        temp.rename(journal)
         dest.parent.mkdir(parents=True, exist_ok=True)
         if before.manifest:
             dest.rename(old)
-        try:
-            if after.manifest:
-                new.rename(dest)
-            if edit:
-                if before.guide is not None:
-                    guide.rename(backup)
-                if after.guide is not None:
-                    pending.rename(guide)
-            check(snapshot(project_dir(root)) == after, "写入后回读异常")
-            if finish:
-                finish()
-        except BaseException:
-            if backup.exists():
-                backup.replace(guide)
-            elif edit and before.guide is None and guide.is_file() and guide.read_bytes() == after.guide:
-                guide.unlink()
-            if after.manifest and not new.exists() and dest.is_dir():
-                dest.rename(new)
-            if old.exists():
-                old.rename(dest)
-            raise
+        if after.manifest:
+            check(not dest.exists(), "托管目标存在并发修改")
+            new.rename(dest)
+        if edit:
+            if before.guide is not None:
+                guide.rename(backup)
+                if backup.is_symlink() or backup.read_bytes() != before.guide:
+                    publish_file(backup, guide)
+                    raise ValueError("替换前规则发生变化，保留原件")
+            if after.guide is not None:
+                publish_file(pending, guide)
+        check(snapshot(project_dir(root)) == after, "写入后回读异常")
+        (stage / "ready").touch()
+        if finish:
+            finish()
+        # A second check also detects edits via an open handle on a renamed original.
+        restore(root, stage, False)
+    except BaseException:
+        if journal.exists():
+            try:
+                restore(root, stage, True)
+            except Exception as conflict:
+                raise ValueError(f"无法安全回滚，已保留现场 {stage.name}，先预览 repair · {conflict}") from conflict
+        retire(stage)
+        raise
+    retire(stage)
 
 
 def uninstall(root, apply):
+    idle(root)
     before = snapshot(root)
     print("执行" if apply else "只读预览", "uninstall", root)
     if before.manifest is None:
@@ -181,11 +377,12 @@ def main():
     args = parser.parse_args()
     root = project_dir(".")
     check(Path(__file__).resolve().parents[1] == root / REL, "请在此安装所属的项目根目录执行")
-    uninstall(root, args.apply)
+    with exclusive(root) if args.apply else nullcontext():
+        uninstall(root, args.apply)
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
         sys.exit(f"停止 · {exc}")

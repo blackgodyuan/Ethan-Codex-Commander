@@ -1,6 +1,5 @@
 """Read-only by default. Never dispatch, send messages, or archive a thread."""
 import argparse
-from hashlib import sha256
 import json
 from pathlib import Path
 import sys
@@ -10,7 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from workspace import require, settings, status, verify
 
 
-from runtime import scan, usage
+from runtime import scan, usage, discover
+from control import execute, exclusive, cursor, read, remember, persist
 from meter import report, rollup
 from work import BUDGETS, memory, next_step, pages, summary
 from workspace import ROLES
@@ -75,17 +75,22 @@ def main():
     meter = task.add_parser("meter")
     meter.add_argument("--start", type=int, default=0)
     meter.add_argument("--end", type=int)
+    meter.add_argument("--detail", action="store_true")
     for sub in (logs, meter):
         sub.add_argument("--thread", required=True)
-        sub.add_argument("files", type=Path, nargs="+")
+        sub.add_argument("--log-root", type=Path)
+        sub.add_argument("--date", action="append")
+        sub.add_argument("files", type=Path, nargs="*")
     brief = task.add_parser("summary")
     brief.add_argument("--kind", choices=BUDGETS, required=True)
     brief.add_argument("--auto", action="store_true", help="pass through short text verbatim")
     brief.add_argument("--start", type=int, default=1)
+    ctl = task.add_parser("control")
+    ctl.add_argument("--apply", action="store_true")
     note = task.add_parser("memory")
     note.add_argument("--apply", action="store_true")
-    for sub in (logs, meter, brief, note, task.add_parser("next"), task.add_parser("candidate"),
-                task.add_parser("rollup"),
+    for sub in (logs, meter, brief, note, ctl, task.add_parser("next"), task.add_parser("candidate"),
+                task.add_parser("rollup"), task.add_parser("evidence"), task.add_parser("feedback"),
                 task.add_parser("receipt"), task.add_parser("paged-receipt")):
         sub.add_argument("--project", required=True)
     args = parser.parse_args()
@@ -93,27 +98,74 @@ def main():
     require(status(root) == "ready", "先核实项目初始化状态")
     state = root / ".commander"
     instance = json.loads((state / "identity.json").read_bytes())["instance"]
+    if args.action in ("usage","meter"):
+        if args.log_root or args.date:
+            require(args.log_root and args.date and not args.files, "指定日志根和日期，或明确文件清单")
+            doc=read(state,instance)
+            require(any(a["thread"]==args.thread for a in doc["seats"].values()) or
+                    any(t["old"]==args.thread for t in doc["transfers"].values()), "发现模式仅查已登记线程")
+            args.files = discover(args.log_root,args.date,args.thread)
+        require(args.files, "缺少已授权文件清单")
     if args.action == "usage":
         policy = json.load(sys.stdin) if args.policy else {}
-        cursor = state / "cursors" / (sha256((instance + ":" + args.thread).encode()).hexdigest() + ".json")
-        result = scan(args.files, root, args.thread, args.role, settings(state / "settings.json"),
-                      policy, cursor, args.save)
+        policy["instance"] = instance
+        def inspect():
+            doc = read(state,instance)
+            policy["history_floor"] = doc.get("floors", {}).get(args.thread)
+            if args.save:
+                require(doc["schema"] == 2 and not (state/"memory-pending.json").exists(), "旧登记或未完成事务")
+            if args.thread in doc["locks"]:
+                policy["prior_lock"] = doc["locks"][args.thread]
+            if args.save:
+                actor = doc["seats"][policy["seat"]]
+                expected = "controller" if actor["role"]=="CTRL" else actor["role"]
+                require(doc["enabled"] and actor["status"]=="active" and expected==args.role
+                        and actor["thread"]==args.thread and actor["generation"]==policy["generation"]
+                        and actor["temporary"]==policy.get("temporary",False)
+                        and policy.get("authorized") is True and policy.get("identity_verified") is True,
+                        "仅授权在任者可保存检查点")
+            result = scan(args.files, root, args.thread, args.role, settings(state/"settings.json"),
+                          policy, cursor(state, instance, args.thread), args.save)
+            if args.save:
+                previous = (doc.get("floors", {}).get(args.thread), doc["locks"].get(args.thread))
+                remember(doc, args.thread, result)
+                if previous != (doc.get("floors", {}).get(args.thread), doc["locks"].get(args.thread)):
+                    persist(state, doc)
+                result["revision"] = doc["revision"]
+            return result
+        if args.save:
+            with exclusive(root):
+                result = inspect()
+        else:
+            result = inspect()
     elif args.action == "meter":
-        result = report(args.files, root, args.thread, args.start, args.end)
+        result = report(args.files, root, args.thread, args.start, args.end, instance, args.detail)
     elif args.action == "summary":
+        budgets = dict(BUDGETS,**settings(state/"settings.json").get("budgets",{}))
         text = sys.stdin.read()
-        if args.auto and args.start == 1 and len(text.encode()) <= BUDGETS[args.kind]:
+        if args.auto and args.start == 1 and len(text.encode()) <= budgets[args.kind]:
             sys.stdout.write(text)
             return
-        result = summary(text, args.kind, args.start)
+        result = summary(text, args.kind, args.start, budgets)
     else:
         data = json.load(sys.stdin)
         if args.action == "candidate":
             result = {"advice": decide(data, root, instance)}
         else:
             require(data["root"] == str(root) and data["instance"] == instance, "项目不匹配")
-            if args.action == "memory":
-                result = memory(state, instance, data, args.apply)
+            if args.action=="feedback":
+                from work import efficiency
+                result=efficiency(data,settings(state/"settings.json"))
+            elif args.action=="evidence":
+                from evidence import evaluate
+                result=evaluate(data,settings(state/"settings.json"))
+            elif args.action=="control":
+                result = execute(root,instance,data,args.apply)
+            elif args.action=="memory":
+                if args.apply:
+                    result = execute(root,instance,dict(data,action="memory"),True)
+                else:
+                    result = memory(state,instance,data)
             elif args.action == "rollup":
                 result = rollup(data)
             elif args.action == "next":
@@ -132,4 +184,6 @@ if __name__ == "__main__":
     try:
         main()
     except (ValueError, OSError, KeyError, TypeError, AttributeError, EOFError) as exc:
-        sys.exit(f"停止 · {exc}")
+        print(json.dumps(dict(eligible=False,applied=None,status="blocked",
+                              reason=str(exc),next="核实状态、证据与授权后再评估"),ensure_ascii=False))
+        sys.exit(2)
