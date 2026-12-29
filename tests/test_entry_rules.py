@@ -52,7 +52,7 @@ class EntryRules(unittest.TestCase):
         self.assertEqual(original, self.files())
         self.cli("install", "--upgrade", "--init", "--apply")
         self.assertEqual(self.guide.read_bytes(), original[Path("AGENTS.md")])
-        self.assertEqual(json.loads(marker.read_bytes())["version"], "0.5.2")
+        self.assertEqual(json.loads(marker.read_bytes())["version"], "0.5.3")
         self.assertEqual(self.guide.read_bytes().count(b"<!-- codex-commander:begin -->"), 1)
         upgraded = self.files()
         self.cli("install", "--upgrade", "--init", "--apply")

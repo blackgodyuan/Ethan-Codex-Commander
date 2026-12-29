@@ -173,16 +173,30 @@ class Control(TestCase):
         def attempt(d):
             try:
                 return execute(self.root, self.id, d, True)["applied"]
-            except ValueError:
-                return False
+            except ValueError as exc:
+                return str(exc)
 
+        before = self.state_now()
         with ThreadPoolExecutor(2) as pool:
-            self.assertEqual(sum(pool.map(attempt, proposals)), 1)
-        t = self.state_now()["transfers"]["h"]["receiver"]
+            accepted, other = pool.map(attempt, proposals)
+        self.assertIsInstance(other, str)
+        if accepted is not True:
+            # The unappointed caller can hold LOCK_NB while being rejected.
+            # Only contention plus an entirely unchanged registry permits retry.
+            self.assertIn("目录互斥", accepted)
+            self.assertIn("唯一接收人不符", other)
+            self.assertEqual(self.state_now(), before)
+            self.assertTrue(execute(self.root, self.id, dict(proposals[0], action="preflight"))["execution_ready"])
+            self.assertIs(attempt(proposals[0]), True)
+        received = self.state_now()
+        self.assertEqual(received["revision"], before["revision"] + 1)
+        self.assertEqual(received["transfers"]["h"]["phase"], "received")
+        t = received["transfers"]["h"]["receiver"]
+        self.assertEqual(t, "next")
         self.do("yield", handoff="h", stopped=True)
         self.assertEqual(self.state_now()["seats"]["CTRL"]["status"], "released")
         q = self.prepare("take", thread=t, generation="CTRL-002", handoff="h")
-        self.assertTrue(attempt(q))
+        self.assertIs(attempt(q), True)
         self.assertTrue(execute(self.root, self.id, q, True)["replay"])
         self.assertEqual(execute(self.root, self.id, dict(q, request="again"), True)["phase"], "confirming")
         self.assertEqual(self.state_now()["seats"]["CTRL"]["status"], "confirming")

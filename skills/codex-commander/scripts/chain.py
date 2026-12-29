@@ -86,9 +86,41 @@ def opened(path, stamp):
                     pass
 
 
+INITIAL_PROFILE = "codex-rust-0.180.0-paginated"
+UUID_TEXT = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+
+
+def initial_header(meta):
+    # SessionMeta.context_window is initial in this producer. Do not infer
+    # the format by looking for a disagreement with the active window.
+    return meta.get("history_mode") == "paginated" and meta.get("cli_version") == "0.180.0"
+
+
+def rollout_ids(heads, thread):
+    """Only named, single-root paginated histories. Never follow a header path."""
+    if not any(initial_header(h["payload"]) for h in heads.values()):
+        return {}
+    require(re.fullmatch(UUID_TEXT, thread), "原生线程 ID 格式不符")
+    ids = {}
+    for path, head in heads.items():
+        meta = head["payload"]
+        require(initial_header(meta) and meta.get("session_id") == thread
+                and not meta.get("attached_thread") and "subagent_history_start_ordinal" not in meta
+                and "forked_from_ordinal_exclusive" not in meta, "异源、继承或不完整的分页历史")
+        match = re.fullmatch(r"rollout-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-" + re.escape(thread)
+                             + r"(?:_(" + UUID_TEXT + r"))?\.jsonl(?:\.zst)?", path.name)
+        require(match, "无法核对原生物理段身份，需客户端原始文件清单")
+        rid = match.group(1) or thread
+        require(rid not in ids.values() and (not head.get("ordinal") or rid != thread),
+                "物理段身份重复或续段身份不明")
+        ids[path] = rid
+    return ids
+
+
 def native_order(heads, stamps, thread):
     """Ordinal includes the segment header. Offsets count decoded bytes in the parent."""
     starts, bases = {}, {}
+    ids = rollout_ids(heads, thread)
     for path, header in heads.items():
         meta, start = header["payload"], header.get("ordinal")
         require(type(start) is int and start >= 0 and start not in starts, "首段或续段序号缺失、重复或分叉")
@@ -98,7 +130,7 @@ def native_order(heads, stamps, thread):
             require("history_base" not in meta, "首段不能有父段")
             continue
         base = meta.get("history_base")
-        require(isinstance(base, dict) and base.get("thread_id") == thread
+        require(isinstance(base, dict) and isinstance(base.get("thread_id"), str)
                 and type(base.get("end_ordinal_exclusive")) is int and base["end_ordinal_exclusive"] == start
                 and type(base.get("end_byte_offset")) is int and base["end_byte_offset"] > 0,
                 "原生父段线程、排他上界或字节位置无效")
@@ -132,6 +164,8 @@ def native_order(heads, stamps, thread):
         if i + 1 < len(sequence):
             end = sequence[i + 1]
             require(len(parents[end]) == 1 and parents[end][0][0] == start, "父段缺失、截点不符或候选不唯一")
+            require(bases[end]["thread_id"] == ids.get(starts[start], thread),
+                    "直接父段身份与物理日志不符")
             _, offset, digest = parents[end][0]
             require(bases[end].get("prefix_sha256", digest) == digest, "父段前缀摘要不符")
             cut = dict(lines=end - start, offset=offset, digest=digest)
@@ -197,6 +231,9 @@ def arrange(paths, root, thread, instance):
             continue
         parts[sid if sid is not None else len(parts)] = (p, parent, meta.get("instance"))
     require(len({row[2] for row in parts.values()}) == 1, "段实例不一致")
+    if any(initial_header(h["payload"]) for h in heads.values()):
+        require(all("ordinal" in h and "segment_id" not in h["payload"] for h in heads.values()),
+                "分页日志缺少全局序号或混用显式父链")
     if any("history_base" in h["payload"] or ("ordinal" in h and h["payload"].get("segment_id") is None)
            for h in heads.values()):
         return native_order(heads, stamps, thread), stamps, False
@@ -281,6 +318,8 @@ def records(paths, root, thread, cursor=None, end=None, instance=None):
                     c["ordinal"] = prev.get("ordinal", False)
                     responses = dict(prev.get("response_digests", {}))
                     c.update(resumed=True, state=prev["state"])
+                    if prev.get("profile"):
+                        c["profile"] = prev["profile"]
                     total += pos
                     verify_prefix()
                 else:
@@ -308,13 +347,22 @@ def records(paths, root, thread, cursor=None, end=None, instance=None):
                 if instance:
                     require(event["payload"].get("instance", instance) == instance, "事件实例不符")
                 require((event["type"] == "session_meta") == (pos == 1), "混入其他会话")
+                if pos == 1 and initial_header(event["payload"]):
+                    c["profile"] = INITIAL_PROFILE
+                if c.get("profile"):
+                    require(event["payload"].get("session_id", thread) == thread, "跨会话事件")
+                    require(not (event["type"] == "event_msg" and
+                                 event["payload"].get("type") == "thread_rolled_back"),
+                            "存在未支持的回退记录，需核实有效历史")
                 require(event["payload"].get("thread_id", thread) == thread, "跨线程事件")
                 if event["type"] == "token_usage_record":
                     payload = event["payload"]
                     rid = payload.get("response_id")
+                    c["response_replay"] = False
                     if isinstance(rid, str) and rid and "usage" in payload:
                         key = sha256(rid.encode()).hexdigest()
                         value = sha256(json.dumps(payload["usage"], sort_keys=True).encode()).hexdigest()
+                        c["response_replay"] = bool(rid.strip()) and key in responses
                         require(responses.setdefault(key, value) == value, "重复响应冲突")
                 digest.update(line)
                 verify_prefix()
@@ -345,6 +393,7 @@ def records(paths, root, thread, cursor=None, end=None, instance=None):
                     offset=offset,
                     digest=digest.hexdigest(),
                     lines=pos, ordinal=c.get("ordinal", False), response_digests=responses,
+                    profile=c.get("profile"),
                 )
             proof.append([sid, stamp[:2], pos, offset, digest.hexdigest()])
             c["at"] = [idx, pos]

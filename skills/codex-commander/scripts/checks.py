@@ -167,6 +167,11 @@ def main():
                 if data.get("check") == "current_indexes":
                     from indexes import inspect
                     result = inspect(state, instance, settings(state / "settings.json"))
+                    if result["classification"] == "pending":
+                        result["blocked"] = True
+                    if "candidates" in data:
+                        from bootstrap import candidates
+                        result["candidates"] = candidates(state, data["candidates"], instance)
                 else:
                     from evidence import evaluate
                     result=evaluate(data,settings(state/"settings.json"))

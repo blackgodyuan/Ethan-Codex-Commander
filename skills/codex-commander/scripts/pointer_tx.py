@@ -21,6 +21,10 @@ def recoverable(state, key, command):
     tx = journal["tx"]
     proposal = tx["plan"]
     action = proposal.get("action", "repair_indexes")
+    if action == "bootstrap_indexes":
+        from bootstrap import recoverable as check_bootstrap
+        check_bootstrap(state, journal, key, command)
+        return
     require(command in ("status", "doctor", action) and fingerprint(tx) == journal["digest"]
             and proposal["binding"]["instance"] == json.loads(load(state, "identity.json"))["instance"]
             and key in tx["backups"], "缺少可验证的索引恢复事务")

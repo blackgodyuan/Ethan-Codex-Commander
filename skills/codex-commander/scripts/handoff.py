@@ -53,6 +53,9 @@ def appointment(doc, d, t):
     binding = dict(instance=doc["instance"], old=old["thread"], generation=old["generation"],
                    receiver=new["thread"], new_generation=new["generation"],
                    **{k: d[k] for k in TERMS})
+    require(type(d.get("high_risk", False)) is bool, "风险标记须为布尔值")
+    if d.get("high_risk"):
+        binding["high_risk"] = True
     for row in doc["history"]:
         if row.get("action") == "repair_indexes" and row["plan"]["binding"]["handoff"] == d["handoff"]:
             original = t.get("reassignment", {}).get("previous", binding) if t else binding
@@ -99,7 +102,13 @@ def check(root, doc, d, cfg, formal=False):
                written=False, eligible=False, locks=doc["locks"], blockers=[], indexes=None)
     errors = out["blockers"]
     def issue(stage, owner, where, why, remedy):
-        errors.append(dict(stage=stage, owner=owner, source=where, reason=str(why), remedy=remedy))
+        details = {}
+        if where in ("origin", "receiver") and where in out:
+            item = out[where]
+            details = {k: item.get(k) for k in ("check_at", "last_verified_usage", "first_gap", "gap_field", "pending_response")}
+            if item.get("missing_usage") or item.get("pending_response"):
+                remedy = item["remedy"]
+        errors.append(dict(stage=stage, owner=owner, source=where, reason=str(why), remedy=remedy, **details))
 
     try:
         idle(root)
@@ -119,17 +128,21 @@ def check(root, doc, d, cfg, formal=False):
             person = d[name]
             readout = out[name] = evidence(root, doc, person, cfg)
             thread = person["thread"]
+            was_locked = thread in doc["locks"]
             if formal and "appointment" in out:
                 remember(doc, thread, readout)
             # A locked origin may attest only the handoff record with a verified prefix.
             # Never pass this administrative exception to receiver eligibility.
-            origin_only = (name == "origin" and thread in doc["locks"] and not person.get("tip")
+            origin_only = (name == "origin" and was_locked and not person.get("tip")
                            and readout.get("file_prefix") and person.get("file_prefix") == readout["file_prefix"])
-            require(readout.get("chain") == "verified_prefix" and not readout.get("window_conflict")
+            require(readout.get("chain") == "verified_prefix" and readout.get("window_chain") == "verified"
+                    and not readout.get("window_conflict")
+                    and person.get("file_prefix", readout["file_prefix"]) == readout["file_prefix"]
                     and person.get("latest_verified") is True and
                     (origin_only or (person.get("tip") and person["tip"] == readout.get("tip"))),
                     readout.get("reason") or "缺最新末端证据")
             if name == "receiver":
+                require(not readout.get("missing_usage"), "接收人存在未核实的历史用量缺口")
                 shadow = deepcopy(doc)
                 shadow["_save"] = False
                 shadow["seats"]["CTRL"].update(thread=thread, generation=person["generation"], status="active")
@@ -151,7 +164,8 @@ def check(root, doc, d, cfg, formal=False):
             require(t["index_digest"] == actual["digest"], "当前指针、权威文件或必查范围已变")
             require(t["policy_digest"] == fingerprint(cfg), "交接期间配置变化，先核实原策略")
     except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
-        issue(NEXT[phase] if t else "take/confirm", "原主控与用户", "current_indexes", exc, "先核实权威结论和实际索引，正式停写后禁止修写")
+        issue((NEXT[phase] or "confirm") if t else "take/confirm", "原主控与用户", "current_indexes", exc,
+              "先核实权威结论和实际索引，正式停写后禁止修写")
     stages = {x["stage"] for x in errors}
     out["can_stop"] = "stop" not in stages
     out["can_receive"] = out["can_stop"] and "receive" not in stages and (not t or not errors)
@@ -161,11 +175,13 @@ def check(root, doc, d, cfg, formal=False):
     # Either party may inspect the workflow. Separately check whether this
     # caller could perform the next step with exactly the supplied evidence.
     out.update(execution_ready=False, execution_blockers=[])
+    if NEXT[phase]:
+        actor = d.get("origin" if NEXT[phase] in ("stop", "yield") else "receiver")
+        if isinstance(actor, dict):
+            out["executor"] = {k: actor.get(k) for k in ("thread", "generation")}
     if out["ready"]:
         from control import transfer
         step = NEXT[phase]
-        actor = d["origin" if step in ("stop", "yield") else "receiver"]
-        out["executor"] = {k: actor[k] for k in ("thread", "generation")}
         try:
             transfer(deepcopy(doc), dict(d, action=step), "CTRL")
             out["execution_ready"] = True
@@ -173,6 +189,15 @@ def check(root, doc, d, cfg, formal=False):
             out["execution_blockers"].append(dict(stage=step, reason=str(exc)))
     out["formal_stop_ready"] = out["execution_ready"] and phase == "active"
     out["resume"] = NEXT[phase] if out["ready"] else None
+    if phase == "stopped" and "receive" in stages:
+        out.update(recovery="verify_receiver", remedy="保持停写与原任命，补齐真实证据后原号预检")
+        receiver = out.get("receiver", {})
+        gap = receiver.get("first_gap")
+        floor = doc.get("floors", {}).get(t["next_owner"], {}).get("prefix", [])
+        if (gap and receiver.get("chain") == "verified_prefix" and gap[0] <= len(floor)
+                and gap[1] <= floor[gap[0]-1][1]):
+            out.update(recovery="preserve_history",
+                       remedy="缺口已在登记的历史前缀内。保持停写，禁止重写或替换历史，等待单独核准的恢复方案")
     if phase == "stopped" and t["next_owner"] in doc["locks"]:
         out["recovery"] = "receiver_locked"
         out["remedy"] = "保留原任命、停写与锁，须由用户单独核实新的唯一接收人"

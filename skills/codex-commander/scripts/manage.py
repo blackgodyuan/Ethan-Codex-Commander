@@ -11,7 +11,7 @@ import uuid
 from tempfile import mkdtemp
 from typing import NamedTuple, Optional
 
-VERSION = "0.5.2"
+VERSION = "0.5.3"
 REL = Path(".agents/skills/codex-commander")
 MANIFEST = ".commander-install.json"
 BEGIN = "<!-- codex-commander:begin -->"
@@ -187,7 +187,8 @@ def snapshot(root):
     version = manifest.get("version", "legacy")
     require_version = {"legacy": LEGACY, "0.2.0": V2, "0.3.0": V3, "0.4.0": V4, "0.5.0-rc.1": ROUTE,
                        "0.5.0-rc.2": ROUTE, "0.5.0": ROUTE, "0.5.1": ROUTE,
-                       "0.5.2-rc.1": ROUTE, "0.5.2-rc.2": ROUTE, VERSION: ROUTE}
+                       "0.5.2-rc.1": ROUTE, "0.5.2-rc.2": ROUTE, "0.5.2": ROUTE,
+                       "0.5.3-rc.1": ROUTE, "0.5.3-rc.2": ROUTE, VERSION: ROUTE}
     check(isinstance(version, str) and version in require_version
           and (version != "legacy" or "version" not in manifest), "无法核实安装版本，停止覆盖")
     known = [block_for(require_version[version], prefix, nl)

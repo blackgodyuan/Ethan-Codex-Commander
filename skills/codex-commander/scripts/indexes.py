@@ -11,6 +11,7 @@ FIELDS = ("task", "version", "evidence")
 CURRENT = b"<!-- commander-current "
 RESULT = b"<!-- commander-result "
 UPDATE = b"<!-- commander-update "
+MARKER = re.compile(rb"<!--\s*commander", re.I)
 
 
 def digest(data):
@@ -50,7 +51,7 @@ def parse_line(line, prefix, instance):
 def extract(data, instance, kind="pointer"):
     """Require one unambiguous machine block at EOF. Never interpret arbitrary prose."""
     rows = data.splitlines(keepends=True)
-    matches = [n for n, line in enumerate(rows) if b"<!-- commander-" in line]
+    matches = [n for n, line in enumerate(rows) if MARKER.search(line)]
     require(matches and matches == list(range(matches[0], len(rows))), "缺唯一受管尾段，需人工核实正文")
     prefix = RESULT if kind == "result" else CURRENT
     row = parse_line(rows[matches[0]].rstrip(b"\r\n"), prefix, instance)
@@ -88,13 +89,15 @@ def required(cfg, source):
 
 
 def inspect(state, instance, cfg):
-    out = dict(written=False, missing=[], errors=[], preview=[], sources={}, blocked=True)
+    out = dict(written=False, missing=[], errors=[], preview=[], sources={}, blocked=True,
+               missing_markers=[], missing_files=[], markers=[])
     sources = out["sources"]
     anchor = "controller-state.md"
     source = {}
     def read(rel):
         body = load(state, rel)
         sources[rel] = digest(body)
+        out["markers" if MARKER.search(body) else "missing_markers"].append(rel)
         return body
     try:
         source = extract(read(anchor), instance, "authority")
@@ -107,6 +110,9 @@ def inspect(state, instance, cfg):
                 "任务原文摘要、版本或证据与状态页冲突")
         out["authoritative"] = {k: actual[k] for k in FIELDS}
         out["record"] = anchor
+    except FileNotFoundError:
+        out["missing_files"].append(anchor)
+        out["errors"].append(dict(file=anchor, issue="缺少权威文件"))
     except (ValueError, OSError, KeyError, TypeError) as exc:
         out["errors"].append(dict(file=anchor, issue=str(exc)))
     out["required"] = required(cfg, source)
@@ -129,8 +135,15 @@ def inspect(state, instance, cfg):
                                            scope="append_current" if key in FIXED else "manual"))
         except FileNotFoundError:
             out["missing"].append(key)
+            out["missing_files"].append(rel)
         except (ValueError, OSError, KeyError, TypeError) as exc:
             out["errors"].append(dict(file=rel, issue=str(exc)))
     out["blocked"] = bool(out["preview"] or out["errors"] or out["missing"])
+    invalid = any(e["file"] not in out["missing_markers"] for e in out["errors"])
+    out["classification"] = ("missing_files" if out["missing_files"] else "invalid" if invalid else
+                             "unmanaged" if not out["markers"] else "partial" if out["missing_markers"] else
+                             "stale" if out["preview"] else "current")
+    if (state / "index-pending.json").exists() or (state / "index-pending.json").is_symlink():
+        out["classification"] = "pending"
     out["digest"] = fingerprint([instance, out["required"], sources])
     return out

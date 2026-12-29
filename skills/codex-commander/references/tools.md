@@ -10,6 +10,8 @@ python3 -I -B "$C" meter --project . --thread "$THREAD_ID" --start 0 "$LOG"
 
 ## 窗口和派单
 
+`profile=codex-rust-0.180.0-paginated` 仅按[首窗格式条件](handoff-check.md#日志证据)解释续段头。其他输入保持严格检查。last_verified_usage 是单条有效用量位置，不证明整段无缺口。若缺少它，显示未知。meter 的核算区间与资格检查共享物理截点，计量成功也不能补足容量。旧区间汇总需从授权原件重算。
+
 命令末尾仅提供授权文件。多段依据内容排序，同线程无接续元数据不得自动拼接计量或放行。每段必须以 session_meta 开始，id、cwd 匹配且无分叉。普通 JSONL 直接读取，Zstandard 帧或 .zst 使用已有的 `zstd` 命令并检查退出状态。缺少命令则降级，不会安装依赖。每个 token_count 要有同事件顶层或 payload 内的 `context_window.window_id`，同时出现须一致。段头只作一致性核对。缺失时不得拿上一窗、最近一次压缩或用量变化补造。仅有累计用量的版本仍可独立运行 meter。
 
 - 主控用 `--role controller`，六岗用 PM、FE、BE、QA、REV、OPS。旧版 `branch` 兼容入口不享受新增额度。以核实的真实岗位为准，不依标题猜测。未指定增援身份的岗位参数按常驻处理，所以增援必须使用 `--policy` 明示 temporary。

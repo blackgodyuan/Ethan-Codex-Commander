@@ -135,6 +135,12 @@ def eligible(root, doc, d, seat, cfg, inspected=None):
     result = inspected or inspect_actor(root, doc, d, seat, cfg, doc.get("_save", False))
     remember(doc, actor["thread"], result)
     action = result["action"]
+    if d.get("action") == "accept":
+        require(result.get("chain") == "verified_prefix" and result.get("window_chain") == "verified"
+                and result.get("usage_verified") is True and result.get("count_status") == "exact"
+                and not result.get("missing_usage") and not result.get("recovery_required")
+                and d.get("tip") and result.get("tip") == d["tip"] and d.get("latest_verified") is True,
+                action + " · 接收须核实全部用量归属、窗口恢复与最新末端")
     note = (
         d.get("action") == "memory"
         and d.get("handoff_only") is True
@@ -468,6 +474,8 @@ def transition(root, doc, d, cfg, apply):
                 return dict(phase="stopped", ready=False, preview_only=True)
             report = handoff.check(root, doc, d, cfg, formal=apply)
             require(report["ready"], "交接预检未通过 " + " / ".join(x["reason"] for x in report["blockers"]))
+            require(report["execution_ready"] and (action != "stop" or report["formal_stop_ready"]),
+                    "当前执行人或正式停写条件不满足")
             require(report["next_action"] == action, "交接阶段不符")
             transfer(doc, d, seat)
             tx = doc["transfers"][d["handoff"]]
@@ -765,8 +773,9 @@ def execute(root, instance, d, apply=False):
                 memory_pending=(state / "memory-pending.json").exists(),
                 index_pending=pointer_tx.pending(state),
                 index_receipts=[{k: r[k] for k in ("transaction", "request", "maintenance_approval", "thread",
-                                                      "action", "overlimit_approval") if k in r}
-                                for r in doc["history"] if r.get("action") in ("repair_indexes", "maintain_memory_index")],
+                                                      "executor", "action", "overlimit_approval") if k in r}
+                                for r in doc["history"] if r.get("action") in
+                                ("repair_indexes", "maintain_memory_index", "bootstrap_indexes")],
             )
         if d["action"] == "preflight":
             require(not apply, "预检只读")
@@ -785,9 +794,12 @@ def execute(root, instance, d, apply=False):
                 except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
                     report["blockers"].append(dict(stage=step, reason=str(exc)))
             return report
+        if d["action"] == "bootstrap_indexes":
+            from bootstrap import execute as bootstrap
+            return bootstrap(root, doc, d, cfg, apply)
         if d["action"] in ("repair_indexes", "maintain_memory_index"):
             return pointer_tx.repair(root, doc, d, cfg, apply)
-        require(not pointer_tx.pending(state), "索引事务未完成，先核实原 repair_indexes")
+        require(not pointer_tx.pending(state), "索引事务未完成，先核实原操作与批准")
         if d["action"] == "repair_memory":
             return repair_memory(state, doc, d, apply)
         require(

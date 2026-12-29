@@ -59,7 +59,7 @@ def exercise(old):
         assert tree(root) == original
         cli(new, *args, "--apply")
         doctor = json.loads(cli(workspace, "doctor"))
-        assert doctor["version"] == "0.5.2" and guide.read_bytes().startswith(note)
+        assert doctor["version"] == "0.5.3" and guide.read_bytes().startswith(note)
         assert guide.read_bytes().count(b"<!-- codex-commander:begin -->") == 1
         assert doctor["enabled"] is False and doctor["preferences_enabled"] is False
         assert not (state / "control.json").exists()
@@ -133,6 +133,12 @@ def active_upgrade(old):
                 assert all(a["ordinal"] == b["ordinal"] and a["type"] == b["type"]
                            and a["payload"] == b["payload"] for a, b in zip(original, verified))
                 assert sum(row["type"] == "event_msg" and "context_window" in row for row in verified) == 72
+                # A separate export must cover the last response, even when all
+                # historical samples now have IDs. Preserve all 710 earlier rows.
+                assert json.loads(site.cli(new, "preflight", data=dict(request, receiver=dict(
+                    request["receiver"], files=[str(export)]))))["receiver"]["usage_verified"] is False
+                with export.open("ab") as stream:
+                    stream.write(encode([tokens(2)], len(rows)))
                 assert site.usage("new", str(export))["action"] == "continue"
                 assert report["origin"]["file_prefix"]["lines"] == 12128
                 request["origin"]["file_prefix"] = report["origin"]["file_prefix"]
@@ -159,7 +165,7 @@ def active_upgrade(old):
             assert current == tree(site.root)
             site.cli(new, *install, "--apply")
             doctor = json.loads(site.cli(SCRIPTS / "workspace.py", "doctor"))
-            assert doctor["version"] == "0.5.2" and doctor["revision"] == 8
+            assert doctor["version"] == "0.5.3" and doctor["revision"] == 8
             assert doctor["persistent"] and doctor["enabled"] and not doctor["preferences_enabled"]
             assert doctor["installation"] == "verified" and doctor["state"] == "ready"
             now = site.control("status")
@@ -228,6 +234,126 @@ def ordinary_upgrade(old):
               "three ordinary grants, approved memory-only append, same task closed, reinstall preview")
 
 
+def handoff_upgrade(old, version, full):
+    """Use installed CLIs and separately generated owner approvals throughout."""
+    from test_handoff_053 import legacy, proposal, owner, approved, FILES, THREAD
+    from test_handoff import SCRIPTS
+    from hashlib import sha256
+    import shutil
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve() / "site"
+        root.mkdir()
+        s = legacy(root, old/"commander.py", full)
+        before = tree(root)
+        copy = root.parent / "saved"
+        shutil.copytree(root, copy)
+        assert before == tree(copy)
+        initial = s.control("status")
+        assert initial["revision"] == 8 and len(initial["seats"]) == 7 and len(initial["locks"]) == 3
+        if version == "0.5.2":
+            original = s.control("preflight", **proposal(s))
+            assert original["origin"]["check_at"] == [2,1] and original["origin"]["lower_bound"] == 1
+            assert not original["formal_stop_ready"] and original["indexes"]["errors"]
+            if not full:
+                assert original["receiver"]["missing_usage"] == 100 and len(original["blockers"]) == 3
+        cli = HERE/"commander.py"
+        upgrade = ("install", "--init", "--upgrade")
+        request = dict(s.base, **proposal(s), revision=8, action="preflight")
+        outside = json.loads(s.cli(cli,"preflight",data=request))
+        assert outside["origin"]["compactions"] == 8 and not outside["formal_stop_ready"]
+        assert "blocked" in s.cli(cli,*upgrade) and before == tree(root)
+        s.cli(cli,*upgrade,"--apply")
+        doctor = lambda: json.loads(s.cli(SCRIPTS/"workspace.py","doctor"))
+        diag = doctor()
+        assert diag["version"] == "0.5.3" and diag["installation"] == "verified"
+        assert diag["state"] == "ready" and diag["workflow"]["classification"] == "unmanaged"
+        assert diag["persistent"] and diag["enabled"] and not diag["preferences_enabled"]
+        installed = tree(root)
+        assert all(installed[k]==v for k,v in before.items() if REL not in k.parents)
+        status = s.control("status")
+        assert all(status[k] == v for k, v in initial.items())
+        assert "无需变更" in s.cli(cli,*upgrade)
+        (point,) = (s.state/"recovery").iterdir()
+        assert (point/"control.json").read_bytes() == before[Path(".commander/control.json")]
+        s.cli(cli,"rollback","--point",point.name,"--apply",ok=False)
+        args = proposal(s)
+        diag = s.control("preflight", **args)
+        assert diag["origin"]["compactions"] == 8 and diag["origin"]["excluded_tail_bytes"] == s.excluded
+        assert not diag["formal_stop_ready"] and not diag["indexes"]["missing"]
+        assert len(diag["indexes"]["missing_markers"]) == 3
+        assert diag["origin"]["file_prefix"] == outside["origin"]["file_prefix"]
+        assert diag["receiver"]["usage_verified"] == outside["receiver"]["usage_verified"] == full
+        assert installed == tree(root)
+        req = approved(s,owner(s))
+        assert installed == tree(root)
+        receipt = s.check("control","--apply",data=req)
+        assert receipt["verified"] and receipt["revision"] == 9
+        s.rev = receipt["revision"]
+        assert s.check("control","--apply",data=req)["replay"]
+        status = s.control("status")
+        assert status["seats"] == initial["seats"] and status["locks"] == initial["locks"]
+        assert not status["transfers"] and len(status["index_receipts"]) == 1
+        for i, rel in enumerate(FILES):
+            old_bytes = before[Path(".commander")/rel]
+            assert (s.state/receipt["backup"]/str(i)).read_bytes() == old_bytes
+            assert (s.state/rel).read_bytes().startswith(old_bytes)
+        actual = s.check("evidence", data=dict(s.base, check="current_indexes"))
+        assert not actual["blocked"] and actual["classification"] == "current"
+        assert actual["sources"]["runs/B.md"] == sha256((s.state/"runs/B.md").read_bytes()).hexdigest()
+        assert doctor()["workflow"]["handoff"] == "requires_preflight"
+        checked = tree(root)
+        ready = s.control("preflight", **args)
+        assert ready["formal_stop_ready"] == full and tree(root) == checked
+        if not full:
+            assert ready["receiver"]["tip"] is None and ready["receiver"]["count_status"]=="unknown"
+            assert [b["stage"] for b in ready["blockers"]] == ["receive"]
+            s.control("stop",True,False,**args)
+            end = s.control("status")
+            assert not end["transfers"] and end["seats"]==initial["seats"] and end["locks"]==initial["locks"]
+            print(version,"A PASS old=8, missing=100, indexes=current, receive=verify, no transfer",
+                  "revision after refused formal request",end["revision"])
+        else:
+            assert ready["receiver"]["compactions"] == 0 and ready["origin"]["usage_verified"]
+            for step, phase in zip(("stop","receive","yield","take","confirm"),
+                                   ("stopped","received","released","confirming","complete")):
+                d = dict(args, request="check-"+step)
+                if step in ("receive","take","confirm"):
+                    d.update(thread="new",generation="CTRL-002")
+                if step=="yield":
+                    d["stopped"]=True
+                if step=="confirm":
+                    d["readback"]=True
+                current = tree(root)
+                check = s.control("preflight", **d)
+                assert check["execution_ready"] and check["resume"] == step
+                assert not s.control(step, **d)["applied"] and tree(root) == current
+                if step == "receive":
+                    wrong = dict(d, receiver=dict(d["receiver"], thread="other"), thread="other", next_owner="other")
+                    s.control(step,True,False,**wrong)
+                    s.control("take",True,False,**d)
+                done = s.control(step,True,**d)
+                assert done["applied"] and done["phase"] == phase
+                assert s.control(step,True,**d)["replay"]
+                end = s.control("status")
+                assert end["transfers"]["handoff"]["phase"] == phase
+                assert end["locks"] == initial["locks"] and end["enabled"] and end["persistent"]
+                assert all(end["seats"][k] == v for k,v in initial["seats"].items() if k != "CTRL")
+                assert not end["grants"] and not end["operations"] and not end.get("jobs")
+                ctrl = end["seats"]["CTRL"]
+                assert (ctrl["status"] == "active") == (phase == "complete")
+                assert ctrl["thread"] == ("new" if phase in ("confirming","complete") else THREAD)
+                if phase != "complete":
+                    s.cli(cli,*upgrade,ok=False)
+                print(version,"B",step,phase,ctrl["generation"],ctrl["status"],end["revision"])
+            assert ctrl["generation"] == "CTRL-002" and end["revision"] == 14
+            assert len(end["floors"][THREAD]["windows"]) == 9
+            print(version,"B PASS five receipts, locks=3, six original roles, one active controller")
+        final = tree(root)
+        allowed = {Path(".commander")/n for n in (*FILES,"control.json")}
+        assert all(final[k]==v for k,v in installed.items() if k not in allowed)
+        assert all(k in installed or Path(".commander/recovery") in k.parents for k in final)
+
+
 if __name__ == "__main__":
     if not sys.argv[1:] or not __debug__:
         sys.exit("Pass the extracted, verified older source directories. Do not use -O.")
@@ -238,3 +364,7 @@ if __name__ == "__main__":
         if manager.is_file() and 'VERSION = "0.5.1"' in manager.read_text():
             active_upgrade(old)
             ordinary_upgrade(old)
+        for version in ("0.5.1", "0.5.2", "0.5.3-rc.1", "0.5.3-rc.2"):
+            if manager.is_file() and ('VERSION = "' + version + '"') in manager.read_text():
+                for full in (False, True):
+                    handoff_upgrade(old, version, full)

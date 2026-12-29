@@ -1,6 +1,6 @@
 # 主控接续与升级手册
 
-适用于 v0.5.2 正式版。由项目负责人单独批准升级。以下命令使用占位变量，所有输入都须由责任人从原始材料核实。脚本只检查本地证据的一致性，无法鉴别屏幕前的用户、代替用户批准或证明客户端没有未提供的续段。
+适用于 v0.5.3。使用方应先核实正式发布来源并独立决定升级时间。由项目负责人单独批准升级。以下命令使用占位变量，所有输入都须由责任人从原始材料核实。脚本只检查本地证据的一致性，无法鉴别屏幕前的用户、代替用户批准或证明客户端没有未提供的续段。
 
 ## 先确定停点
 
@@ -29,9 +29,11 @@ python3 -I -B "$D/checks.py" usage --project . --thread "$OLD" --role controller
 python3 -I -B "$D/checks.py" usage --project . --thread "$NEW" --role controller --policy "$NEW_LOG" < "$NEW_POLICY"
 ```
 
-- 支持旧单段、原有显式段链和受限的原生 `history_base` 结构。证据依据为本地适配规则和脱敏样例。没有客户端版本保证。仅接受缺省或明确为 1 的 format_version。首段从 ordinal 0 开始，续段首行的 ordinal 等于 history_base.end_ordinal_exclusive，thread_id 相同。全局逐条递增，物理段头占一条。end_byte_offset 从直接父段起点计算，单位是解码后完整 JSONL 字节，含换行和多字节字符。三段以上同样逐边验证，不按全链累加或压缩文件尺寸换算。可声明 offset_basis=parent_decoded_bytes 和 prefix_sha256。逐个核对父段候选、截点和前缀摘要，已有游标和登记下限同时核对。无外部摘要时只能确认所给材料内部一致。多个候选、跨项目、分叉、重复原生段、混用父链和未识别结构均暂停。
+- 支持旧单段、原有显式段链和受限的原生 `history_base` 结构。证据依据为本地适配规则和脱敏样例。没有客户端版本保证。仅接受缺省或明确为 1 的 format_version。首段从 ordinal 0 开始，续段首行的 ordinal 等于 history_base.end_ordinal_exclusive，逻辑线程一致，直接父段身份按下项核实。全局逐条递增，物理段头占一条。end_byte_offset 从直接父段起点计算，单位是解码后完整 JSONL 字节，含换行和多字节字符。三段以上同样逐边验证，不按全链累加或压缩文件尺寸换算。可声明 offset_basis=parent_decoded_bytes 和 prefix_sha256。逐个核对父段候选、截点和前缀摘要，已有游标和登记下限同时核对。无外部摘要时只能确认所给材料内部一致。多个候选、跨项目、分叉、重复原生段、混用父链和未识别结构均暂停。
+- 只有各段 `cli_version=0.180.0`、`history_mode=paginated`、id 与 session_id 同为目标 UUID、无继承或分叉，且原始文件名符合 `rollout-YYYY-MM-DDTHH-MM-SS-<线程>[_<物理段>].jsonl[.zst]` 时，才使用首窗规则。续段须有独立物理 ID，history_base.thread_id 指向直接父段的物理 ID，未带后缀的根段以线程 ID 为物理 ID。先向客户端核实来源，文件名和版本声明本身不能鉴真。所有段头均须是同一首窗，活动窗只随已验证的完成事件推进。此格式限小写 UUIDv7 窗口，必查 first_window_id，不支持对象式窗口、未解析的回退或缺失的原始段名。其他已支持格式依旧要求父段 thread_id 匹配逻辑线程，段头有窗口时须与活动窗相符。禁止改名、补字段或改版本来适配。
 - 显式 segment_id 也必须核对已声明的全局 ordinal。首条未声明而中途出现、跳号或重复均停止。匿名多段无父链时不按输入顺序归属新锁。冲突时观察值单列，不填精确零次。同一任务使用登记、可信策略与游标的历史锁，缺项不解锁。
 - token_count 仅接受事件顶层或 payload 内的 `context_window.window_id`，两处同时出现须一致。段头标识可排除矛盾，无法证明无标识事件归属。窗口转换须为顶层完成的 compacted，验证 previous_window_id、window_id、从 1 开始的 window_number 以及可用的 first_window_id。用量按同一事件的本次总量和窗口容量计算，原精度判定，历史最高和累计量单列。
+- pending_response 指出尚无后续同窗可信读数的响应位置。新 token_usage_record 表示有新活动，不能用旧读数、逐响应计量、下一窗口的读数或中性记录确认末端。已有同一响应 ID 和用量的重放不重复计入。只有后续同窗合法 token_count 能消除此类等待，仍须独立核实客户端最新轮次、全部历史用量与原始记录。无事件归属的历史缺口不会由单条新读数补齐。切勿主动发消息制造读数。
 - file_prefix 给出已读物理前缀的有效条数、段数和摘要。observed_compactions 是该次观察到的有效转换数。count_status 为 exact 时才用 compactions。lower_bound 表示可信下界，unknown 表示无法判断。观察到 0 次与证明 0 次分开。first_gap、gap_field 和 check_at 依次表示首处缺口、缺失字段与最新检查点。usage_verified 仅表示当前读数可用，另核对窗口链、recovery_required、action、历史锁与任务预算。未确认的 tip 不能用 file_prefix 代填。
 - 如接收方持续缺事件标识，请由客户端维护方提供同一线程的原始可验证完整导出，含逐事件窗口 ID、转换、父链及最新末端。若有新格式规范，须先验证版本和唯一归属再适配。没有这样的导出时保留原人锁定及原任命，暂停正式交接。禁止修改日志、伪造七问、用累计量替代、强制压缩或自行改派。
 
@@ -49,7 +51,7 @@ python3 -I -B "$D/checks.py" control --project . < "$PREFLIGHT"
 | 材料 | 核对内容 |
 | --- | --- |
 | 原人和接收人 | seat=CTRL，thread、generation 为本步本人。origin、receiver 各自含 thread、generation、identity_verified、authority_verified、files、latest_verified、tip、policy。旧人已登记锁定且窗口链完整时，若缺 tip，仅旧人可提供同次核对的 file_prefix 供最小移交使用。接收人仍须有可信 tip 和容量。 |
-| 同一交接 | handoff、task、version、approval、reason、boundaries、rollback、evidence、next_owner。next_owner 必须是唯一接收线程 ID。核实 authorized、identity_verified、authority_verified、receiver_authorized、inflight_checked 及空的 pending。高风险核对 high_risk、external_checked。 |
+| 同一交接 | handoff、task、version、approval、reason、boundaries、rollback、evidence、next_owner。next_owner 必须是唯一接收线程 ID。核实 authorized、identity_verified、authority_verified、receiver_authorized、inflight_checked 及空的 pending。高风险从 stop 开始固定 high_risk=true，后续每步保持原标记并重新核实 external_checked=true。 |
 | 七项依据 | checks 分项核实 identity、goal、scope、decisions、progress、evidence、next。references 使用同名字段提供可追溯依据。接收人压缩后还须提供绑定任务、版本、代次和最新窗口的 policy.recovery，见[用量说明](tools.md)。 |
 | 任务与索引 | indexes_verified 和 index，内含 authoritative 与 pointers。各项列 task、version、evidence，和实际文件、权威记录以及必查范围逐项核对。 |
 
@@ -70,6 +72,42 @@ python3 -I -B "$D/checks.py" control --project . < "$PREFLIGHT"
 ```
 
 纯自由文本、重复权威标记、缺失文件或任务有争议时，报告错误位置，保留全文。由项目所有者核实历史与当前依据，对新增受管尾段单独审批、备份和比对。安装、交接和指针修复都不自动迁移这些文件。没有合法维护人时保持暂停，不能自行补标记、改登记或把当前索引标成历史。
+
+## 项目所有者首次建档
+
+此入口只给能独立核实历史、控制本机项目属主账户的项目所有者本人使用。原主控须已登记锁、仍在任、尚未正式停写，模式已启用，登记 schema 2。所有授权、在途写入、任务和外部动作须结清，无其他交接、记忆或索引事务。不授予岗位、原人、接收人或代理执行权。共享账户、无法核实人或不能保护批准文件时暂停。程序只比对本地账号、文件和批准内容，无法验证屏幕前的自然人。
+
+1. 在项目外完成独立备份。按上节执行 `current_indexes`。可在 ACTUAL 增加 `candidates`，只列已授权的 runs 下候选文件名，含 .md，不含目录。分别核对 classification、missing_files、missing_markers、errors、preview、required 和候选 status、sha256、result。状态页无标记时，程序不会猜测权威任务，候选须另列。stale 为空不能证明有权威结论。
+2. 所有者逐份读候选原文。对每项列出任务、版本、实际结果、验收或发布回执位置和冲突。区分旧任务的交付与新任务的发布，查验独立凭证。自由文本没有可机读的结论，只有用户确认唯一依据后才能构造请求。已有部分标记、损坏、缺件、曾经受管或有未决冲突时暂停。已有完整受管链而固定指针过期时按下文 repair_indexes。自定义必查项只读，须已匹配。
+3. 所有者准备项目外私有 JSON 请求 BOOT。使用下表的全部预览字段，不附加 seat、grant 或其他角色字段。逐项核实后才能将相应声明设为 true。先预览，检查返回的 plan.binding、choices、required、sources 及四项 changes 的 file、identity、previous、addition 和 expected。原文没有末尾换行时检查 addition 的起始换行。顺序为权威记录、状态页、总览、主控记忆。状态页引用追加结果后含换行的完整文件摘要。
+
+| 预览字段 | 所有者核对 |
+| --- | --- |
+| root、instance、revision、request、action | 真实项目绝对路径、实例、当前整数修订、唯一请求号、bootstrap_indexes |
+| actor_kind、executor、approval、origin | project_owner、由 uid: 和项目目录属主十进制 UID 组成的唯一执行者标识（须与本人 id -u 一致）、本人权限依据、只含原人 thread 与 generation 的对象 |
+| candidates、record、task、version、result、evidence | 候选文件名数组、选中的唯一文件名、任务、版本、实际结果、可独立查证的依据索引。result 存入审计计划，标记沿用既有字段 |
+| authorized、identity_verified、authority_verified、owner_verified、source_verified、history_verified、inflight_checked、pending | 核实授权、身份、权限、所有权、来源、历史和结清情况。pending 必须为空数组 |
+
+```sh
+python3 -I -B "$D/checks.py" control --project . < "$BOOT"
+```
+
+4. 逐字核实差异后，由所有者本人在本人独占的项目外私有目录（权限 0700）单独签准本次 transaction。亲自保存 UTF-8 JSON 普通文件，建议权限 0600，最多 16384 字节，不得使用符号链接或硬链接。文件只含 action、instance、executor、request、transaction、maintenance_approval 六个字段。前四项与预览一致，transaction 是完整事务摘要，maintenance_approval 为独立批准记录号，不能与 approval 相同。不得由助手代填或拿升级、任命、业务许可代替。保存原请求，另在其副本 APPROVED 增加 transaction、maintenance_approval、approval_file（上述文件真实绝对路径）、user_request=true。任何差异都须重新预览及审批。
+5. 仅本人在同一项目以项目目录属主身份执行下列首条命令。随后核对实盘、回执、原文前缀、完整摘要、原有锁与六岗。重新读取最新修订和日志再组装 PREFLIGHT。成功只产生一次建档回执，旧授权不会恢复。重复申请同一请求只回原回执，不证明当前实盘仍一致。
+
+```sh
+python3 -I -B "$D/checks.py" control --project . --apply < "$APPROVED"
+python3 -I -B "$D/checks.py" control --project . < "$STATUS"
+python3 -I -B "$D/checks.py" evidence --project . < "$ACTUAL"
+python3 -I -B "$D/workspace.py" doctor --project .
+python3 -I -B "$D/checks.py" control --project . < "$PREFLIGHT"
+```
+
+### 建档异常恢复
+
+备份必须由文件系统支持排他移动。没有支持、同名文件已存在或原件不符时暂停，不得覆盖、删除或改名重试。仅在 macOS 本地卷验收，其他系统需独立验证。
+
+出现 index_pending 时保持停写。保全原请求、独立批准、index-pending.json 和 `.commander/recovery/bootstrap-<事务摘要>/`。编号 0 至 3 依次保存上述四份原件，尚未处理的文件原地保留。用 doctor、status 和完整 APPROVED 去掉命令的 --apply 只读核验同一请求。核对 resume 与 steps，original 为原地，moved 为原件已移入备份且待发布，done 为已发布并回读。临时缺文件只有对应备份、身份与事务核对通过才可继续。原执行人核对相同批准、原修订和全部摘要后，原样重送 APPROVED 加 --apply。不得重新编号、手工补文件、删除事务或覆盖第三方改动。任一证据不符时保留双方，另行核准恢复方案。
 
 ## 首次建档和日常换轮
 
@@ -116,11 +154,13 @@ python3 -I -B "$D/checks.py" control --project . --apply < "$APPROVED_INDEX_REQU
 
 最终比对原席位与新席位、六岗真实 ID、历史锁、原记录、持续设置、授权和操作回执。下一项业务重新核实并取得本轮授权。不得继承业务许可、重放外部动作或自动归档。
 
-已在中间阶段时保留原交接号，禁止重发 stop。已安装 v0.5.2 时使用本项目的只读预检。完整 v0.5.1 项目可从项目外的新版源码执行下列只读诊断，不安装覆盖。
+已在中间阶段时保留原交接号，禁止重发 stop。已安装本版时使用本项目的只读预检。完整 v0.5.1、v0.5.2、v0.5.3-rc.1 或 v0.5.3-rc.2 项目可从项目外的新版源码执行下列只读诊断，不安装覆盖。
 
 ```sh
 python3 -I -B "$SRC/commander.py" preflight --project . < "$PREFLIGHT"
 ```
+
+若 recovery=preserve_history，缺口已进入登记的历史前缀。保留原件、原号和停写状态，不能用内容不同的导出替换历史，等待单独核准的恢复方案。仅有新响应后的读数待核时，原始记录自然追加有效同窗证据后可以按原号重新预检。
 
 缺证时由原责任人恢复同一实例、同一线程的真实证据。只有独立核实实际资料一致、诊断通过且当前已安装版本能验证同一批证据时，才按原号继续下一步。旧版若依然不能识别日志，或正式停写后索引仍冲突，保留安全停写，等待单独审核的恢复方案。不解除 idle，不用候选程序跨版本写入，不开第二位主控。
 

@@ -3,11 +3,12 @@ from decimal import Decimal
 from hashlib import sha256
 import json
 import os
+import re
 import shutil  # shared decoder availability probe for offline tests
 from tempfile import NamedTemporaryFile
 from pathlib import Path
 
-from chain import records, discover
+from chain import records, discover, INITIAL_PROFILE
 from workspace import require, ROLES
 
 LIMITS = dict(PM=2, FE=2, BE=2, QA=1, REV=1, OPS=1)
@@ -50,7 +51,20 @@ def threshold(role, config, policy, thread):
     return 1
 
 
-def advance(s, event, at, role, limit, count_limit, ext):
+def window_state():
+    return dict(windows=[], snapshots=[], warnings=[], peak=None, current=None,
+                lock=None, missing=0, first_gap=None, replays=0)
+
+
+def native_window(value):
+    # Generated allocation objects have different validation rules. Never
+    # stringify them, or mistake a legacy numeric window for an identity.
+    require(isinstance(value, str) and re.fullmatch(
+        r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", value),
+        "此分页格式仅支持已验证的 UUIDv7 窗口")
+
+
+def advance(s, event, at, role, limit, count_limit, ext, profile=None, response_replay=False):
     kind, payload = event["type"], event["payload"]
     windows = s["windows"]
     ids = []
@@ -64,7 +78,20 @@ def advance(s, event, at, role, limit, count_limit, ext):
                 ids.append(value)
     require(len(set(ids)) <= 1, "顶层与 payload 的 window_id 矛盾")
     wid = ids[0] if ids else None
-    # A segment header is a consistency constraint, never an event identifier.
+    if profile == INITIAL_PROFILE:
+        s["profile"] = profile
+        if wid is not None or kind == "session_meta":
+            native_window(wid)
+        if kind == "session_meta":
+            require(payload.get("context_window", {}).get("window_id") == wid, "原生段头缺初始窗口")
+            require(s.setdefault("initial", wid) == wid and (not windows or windows[0] == wid),
+                    "分页段头与线程首窗冲突")
+            # An inherited header never resets the active window or attributes
+            # a token sample. Only the first header constrains the first event.
+            if at[0] == 1:
+                s["header"] = wid
+            return
+    # Older formats continue to constrain the current window at every header.
     if kind == "session_meta" and wid:
         require(not windows or windows[-1] == wid, "段头与当前窗口冲突")
         require(s.get("header", wid) == wid, "段头窗口矛盾")
@@ -81,6 +108,10 @@ def advance(s, event, at, role, limit, count_limit, ext):
         require(payload.get("status", "completed") == "completed", "压缩完成状态不明")
         new, previous = payload["window_id"], payload["previous_window_id"]
         number = payload["window_number"]
+        if profile == INITIAL_PROFILE:
+            native_window(new)
+            native_window(previous)
+            require(payload.get("first_window_id") == s["initial"], "压缩首窗缺失或不匹配")
         require(
             type(number) is int
             and number > 0
@@ -114,6 +145,12 @@ def advance(s, event, at, role, limit, count_limit, ext):
             require(not windows or wid == windows[-1], "普通事件窗口不连续")
     if isinstance(wid, str) and wid.strip() and not windows:
         windows.append(wid)
+    if kind == "token_usage_record" and not response_replay:
+        # This is evidence of activity, never a capacity reading. A later
+        # window cannot supply the missing observation for this one.
+        s.setdefault("pending_response", at)
+        s.setdefault("pending_window", len(windows) or 1)
+        s["current"] = None
     if kind == "event_msg" and payload.get("type") == "token_count":
         s["current"] = None
         if wid is not None and windows and wid != windows[-1]:
@@ -131,6 +168,10 @@ def advance(s, event, at, role, limit, count_limit, ext):
             return
         info = payload["info"]
         s["explicit_reading"] = True
+        if s.get("pending_window") == len(windows):
+            s.pop("pending_window")
+            s.pop("pending_response")
+        s["last_verified_usage"] = at
         s["current"] = [info["last_token_usage"]["total_tokens"], info["model_context_window"]]
         s["peak"] = max(s["peak"] or 0, float(pct))
         if pct >= 70 and len(windows) not in s["warnings"]:
@@ -252,19 +293,21 @@ def history_policy(doc, thread, supplied):
     return policy
 
 
+def diagnostics(state):
+    return dict(
+        profile=state.get("profile", "strict"),
+        last_verified_usage=state.get("last_verified_usage"),
+        pending_response=state.get("pending_response"),
+        remedy=("由客户端核实完整原始段清单、最新轮次和末端，补齐同事件窗口归属与有效用量；"
+                "无可靠导出则保持暂停，不得代填或改派" if state["missing"] else
+                "核对客户端原始日志中该响应之后、同一活动窗口的有效 token_count，禁止跨窗补值"
+                if state.get("pending_response") else "核实完整日志、窗口转换、历史下限与客户端最新末端"),
+    )
+
+
 def scan(paths, root, thread, role, config, policy=None, checkpoint=None, save=False):
     policy = {} if policy is None else policy
-    s = dict(
-        windows=[],
-        snapshots=[],
-        warnings=[],
-        peak=None,
-        current=None,
-        lock=None,
-        missing=0,
-        first_gap=None,
-        replays=0,
-    )
+    s = window_state()
     cursor = {"state": s}
     cursor_error = None
     floors = []
@@ -307,7 +350,7 @@ def scan(paths, root, thread, role, config, policy=None, checkpoint=None, save=F
         require(not policy.get("extension") or ext, "不适用的增援例外")
         require(not ext or len(paths) == 1, "增援例外需要核对单段位置")
         signature = fingerprint(
-            [5, str(root), policy.get("instance"), thread, role, config, cap, limit, ext, bool(prior)]
+            [7, str(root), policy.get("instance"), thread, role, config, cap, limit, ext, bool(prior)]
         )
         old = cursor.get("stored", {})
         cursor["anchors"] = [f["prefix"] for f in floors]
@@ -316,7 +359,8 @@ def scan(paths, root, thread, role, config, policy=None, checkpoint=None, save=F
             cursor["previous"] = old.get("next")
         for event in records(paths, root, thread, cursor, instance=policy.get("instance")):
             before = len(cursor["state"]["windows"])
-            advance(cursor["state"], event, cursor["at"], role, limit, cap, ext)
+            advance(cursor["state"], event, cursor["at"], role, limit, cap, ext,
+                    cursor.get("profile") or cursor["state"].get("profile"), cursor.get("response_replay", False))
             # A later malformed line must not undo a completed, independently
             # witnessed transition. This is a floor, never an incremental cursor.
             if (event["type"] == "compacted" and len(cursor["state"]["windows"]) > before
@@ -329,6 +373,8 @@ def scan(paths, root, thread, role, config, policy=None, checkpoint=None, save=F
         require(not cursor_error, f"游标异常，已回扫，保留原锁定并核实历史（{cursor_error}）")
         if s.get("window_conflict"):
             raise ValueError("用量与窗口冲突，未保存游标")
+        if len(windows) <= 1 and not s.get("explicit_reading") and s.get("pending_response") and not s["missing"]:
+            raise ValueError("只有逐响应记录，需客户端提供同窗有效 token_count")
         if not windows or (len(windows) == 1 and not s.get("explicit_reading") and s["missing"]):
             cursor["capacity_gap"] = bool(s["missing"])
             raise ValueError("需客户端提供完整原始链及事件字段 " + s.get("gap_field", "context_window.window_id"))
@@ -354,14 +400,18 @@ def scan(paths, root, thread, role, config, policy=None, checkpoint=None, save=F
         # A missing reading in this window can conceal a threshold crossing.
         # Older gaps stay visible but a later verified compaction and recovery
         # can restore a current reading if no historical lock was found.
-        uncertain = bool(s["missing"] and s["last_gap_window"] == len(windows))
+        uncertain = bool(s.get("pending_response") or
+                         (s["missing"] and s["last_gap_window"] == len(windows)))
         if not s["lock"] and uncertain:
             action = "verify"
         needs_recovery = len(windows) > 1 and not recovery_ok(policy.get("recovery", {}), windows[-1], thread)
         if needs_recovery and action not in ("verify", "handoff_pending"):
             action = "verify_recovery"
-        if save and checkpoint and not uncertain:
-            nxt = cursor.get("next")
+        # Keep a witnessed lock and its verified byte floor even if a
+        # later response prevents resuming from this capacity state.
+        lock_only = s["lock"] and s.get("pending_response") and not s["missing"]
+        if save and checkpoint and (not uncertain or lock_only):
+            nxt = None if uncertain else cursor.get("next")
             if nxt:
                 nxt["state"] = s
             data = dict(schema=2, thread=thread, signature=signature, next=nxt, lock=s["lock"], history=history)
@@ -381,13 +431,14 @@ def scan(paths, root, thread, role, config, policy=None, checkpoint=None, save=F
             window=len(windows),
             window_id=windows[-1],
             cap=cap,
-            percent=None if pct is None else float(round(pct, 3)),
-            remaining=None if remaining is None else int(remaining),
+            percent=None if pct is None or uncertain else float(round(pct, 3)),
+            remaining=None if remaining is None or uncertain else int(remaining),
             peak=round(s["peak"], 3) if s["peak"] is not None else None,
-            peak_complete=not s["missing"] and s["peak"] is not None,
+            peak_complete=not uncertain and not s["missing"] and s["peak"] is not None,
             missing_usage=s["missing"],
             first_gap=s["first_gap"],
             reason=("核对客户端原始导出的事件字段 " + s["gap_field"] if s["missing"] else
+                    "新响应之后缺少同窗有效用量读数" if s.get("pending_response") else
                     "缺少当前窗口用量事件" if pct is None else None),
             window_conflict=None,
             tip=None if uncertain else cursor["tip"],
@@ -401,6 +452,7 @@ def scan(paths, root, thread, role, config, policy=None, checkpoint=None, save=F
             lock=s["lock"],
             last_line=cursor["at"],
             incremental=cursor.get("resumed", False),
+            **diagnostics(s),
         )
     except (KeyError, ValueError, AttributeError, TypeError, OSError, EOFError, OverflowError) as exc:
         reason = str(exc) if type(exc) is ValueError else "格式或读取异常"
@@ -446,4 +498,5 @@ def scan(paths, root, thread, role, config, policy=None, checkpoint=None, save=F
             preserve_prior_lock=True,
             observed_lock=observed,
             lock=lock if blocked else None,
+            **diagnostics(partial),
         )

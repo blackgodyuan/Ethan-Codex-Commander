@@ -1,7 +1,8 @@
 """Deduplicated per-response accounting, separate from window eligibility."""
 from workspace import require
-from runtime import fingerprint
+from runtime import advance, fingerprint, window_state
 
+METER_VERSION = 6
 COUNTER_GAP = "累计读数不连续"
 FIELDS = ("input_tokens", "cached_input_tokens", "output_tokens", "total_tokens")
 
@@ -57,7 +58,7 @@ def report(paths, root, thread, start, end=None, instance=None, detail=False, ca
     from copy import deepcopy
 
     require(type(start) is int and start >= 0 and (end is None or (type(end) is int and end > start)), "区间错误")
-    sig = fingerprint([4, str(root), instance, thread])
+    sig = fingerprint([METER_VERSION, str(root), instance, thread])
     data = dict(responses={}, snapshots=[], gaps=set(), replays=[], compactions=[], lines=0,
                 prefixes=[(0, sig)], known={})
     c = {"state": data, "anchors": anchors or []}
@@ -70,6 +71,15 @@ def report(paths, root, thread, start, end=None, instance=None, detail=False, ca
             data["lines"] += 1
             i = data["lines"]
             kind, p = event["type"], event["payload"]
+            replayed_transition = False
+            if c.get("profile"):
+                if "window_state" not in data:
+                    data["window_state"] = window_state()
+                state = data["window_state"]
+                before = state["replays"]
+                advance(state, event, c["at"], None, 100, 0, None, c["profile"], c.get("response_replay", False))
+                replayed_transition = state["replays"] != before
+                require(not state.get("window_conflict"), "用量窗口冲突")
             # Bind cuts to the same accounting history, without exporting client
             # message text, thread contents, paths or individual response IDs.
             prefixes = data["prefixes"]
@@ -103,7 +113,7 @@ def report(paths, root, thread, start, end=None, instance=None, detail=False, ca
                     snapshots.append((i, cur))
                 except (ValueError, TypeError, KeyError, AttributeError):
                     data["gaps"].add((i, COUNTER_GAP))
-            elif (kind == "compacted" and p.get("status", "completed") == "completed"
+            elif (kind == "compacted" and not replayed_transition and p.get("status", "completed") == "completed"
                   and p.get("success", True) is True and not p.get("error")):
                 data["compactions"].append(i)
         data = c["state"]
@@ -209,7 +219,7 @@ def compatible(row, data):
                                           for k in ("origin", "left", "right", "digest")):
         return False
     if "root" in data or "instance" in data:
-        if p["origin"] != fingerprint([4, data.get("root"), data.get("instance"), row["thread"]]):
+        if p["origin"] != fingerprint([METER_VERSION, data.get("root"), data.get("instance"), row["thread"]]):
             return False
     return (row.get("source") in ("cumulative", "responses", "unknown")
             and all(k in row for k in ("tokens", "responses", "coverage"))

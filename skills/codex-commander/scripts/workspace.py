@@ -105,8 +105,8 @@ def status(root, recovery=None):
     require(state.is_dir(), "项目记录路径已被占用")
     for key in DOCS + DIRS + ("settings.json", "identity.json", ".gitignore"):
         f = state / key
-        if (recovery in ("status", "doctor", "repair_indexes")
-                and key == "overview.md" and not f.is_symlink() and not f.exists()):
+        if (recovery in ("status", "doctor", "repair_indexes", "bootstrap_indexes")
+                and key in ("overview.md", "controller-state.md") and not f.is_symlink() and not f.exists()):
             # Only a verified journal with this exact original in a checked backup
             # can explain an absent mandatory document. Never relax ordinary entry.
             from pointer_tx import recoverable
@@ -165,6 +165,8 @@ def workflow(root):
     tx = pending(state)
     gate = "blocked" if tx or result["blocked"] or doc["schema"] != 2 else "requires_preflight"
     return dict(close=gate, handoff=gate, missing=result["missing"], errors=result["errors"],
+                classification=result.get("classification", "invalid"),
+                missing_files=result.get("missing_files", []), missing_markers=result.get("missing_markers", []),
                 stale=[p["pointer"] for p in result["preview"]], index_pending=tx,
                 step="resume_index_transaction" if tx else
                 "verify_registry" if doc["schema"] != 2 else
