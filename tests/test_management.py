@@ -57,7 +57,7 @@ class ManagementTest(unittest.TestCase):
         shutil.rmtree(self.source)
         doctor = json.loads(self.routed("检查主控模式", [str(WORKSPACE), "doctor", "--project", "."]))
         self.assertTrue(doctor["offline_uninstall"])
-        self.assertEqual(doctor["version"], "0.5.0")
+        self.assertEqual(doctor["version"], "0.5.1")
         self.assertEqual(doctor["installation"], "verified")
         extra = b"Added later\r\n"
         self.guide.write_bytes(self.guide.read_bytes() + extra)
@@ -79,7 +79,7 @@ class ManagementTest(unittest.TestCase):
         self.cli(self.installer, "install", "--upgrade", "--init")
         self.assertEqual(before, contents(self.target))
         self.cli(self.installer, "install", "--upgrade", "--init", "--apply")
-        self.assertEqual(json.loads(marker.read_bytes())["version"], "0.5.0")
+        self.assertEqual(json.loads(marker.read_bytes())["version"], "0.5.1")
         point, = (self.state / "recovery").iterdir()
         self.assertEqual(json.loads((point / REL / marker.name).read_bytes()), manifest)
         for path, data in before.items():

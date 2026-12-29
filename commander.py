@@ -30,6 +30,7 @@ from manage import (
     restore,
 )
 import workspace
+from entry_rules import check_entries
 
 
 SKILL = [
@@ -38,6 +39,7 @@ SKILL = [
     "scripts/checks.py",
     "scripts/workspace.py",
     "scripts/manage.py",
+    "scripts/entry_rules.py",
     "references/workflow.md",
     "references/continuity.md",
     "references/archiving.md",
@@ -98,18 +100,14 @@ def plan(root, before, upgrade):
     raw = (before.guide or b"").decode("utf-8")
     if before.manifest:
         old = before.manifest["block"]
-        bare = raw.replace(old, "", 1)
         had = before.manifest["had_guide"]
         block = block_for(ROUTE, old.startswith(("\n", "\r")), "\r\n" if "\r\n" in old else "\n")
         rendered = raw.replace(old, block, 1)
     else:
-        had, bare = before.guide is not None, raw
+        had = before.guide is not None
         block = block_for(ROUTE, bool(raw), "\r\n" if "\r\n" in raw else "\n")
         rendered = raw + block
-    check(
-        not any(term in bare for term in ("启用主控模式", "主控协作模式", "$codex-commander", "卸载主控模式", "总控会话", "多会话协作")),
-        "已有主控入口，请先保留原规则并单独规划迁移",
-    )
+    check_entries(raw, before.manifest)
     files = inspect_tree(BUNDLE)
     check(set(SKILL) == set(files), "Skill 源包与发布清单不一致")
     guide = rendered.encode("utf-8")

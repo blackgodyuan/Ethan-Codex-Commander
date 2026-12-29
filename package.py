@@ -18,6 +18,7 @@ TOP = [
     "tests/test_checks.py",
     "tests/test_workspace.py",
     "tests/test_management.py",
+    "tests/test_entry_rules.py",
     "tests/test_runtime.py",
     "tests/test_upgrade.py",
     "tests/test_chain.py",

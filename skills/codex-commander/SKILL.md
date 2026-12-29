@@ -15,7 +15,7 @@ description: 在当前项目启用或恢复主控协作，协调六岗、任务�
 
 - **卸载主控模式** 或 **卸载 Codex Commander**。先确认本项目没有在途写入。运行 `python3 -I -B .agents/skills/codex-commander/scripts/manage.py uninstall --apply`。命令会核对托管入口、文件清单及安装位置，移除并回读。确认本项目 Skill 和托管启动段已退出，保留其他规则和 `.commander/`，建议在新会话继续工作。不要联网、执行 doctor 或清理历史。脚本缺失时不得手动删除，先说明当前安装状态。
 - **检查主控模式**。只读运行 `python3 -I -B .agents/skills/codex-commander/scripts/workspace.py doctor --project .`。报告版本、安装完整性、初始化和离线卸载状态。客户端能力按实际核实结果单列。
-- **更新主控模式**。确认目标，先检查安装。仅从 https://github.com/blackgodyuan/Ethan-Codex-Commander 按该仓库 README 的稳定版流程核实正式版本并取得对应标签源码（用户明确指定版本时用指定版本），放在目标之外的独立临时目录。阅读其说明、安装器及更新内容，确认来源和变更范围，避免降级。保全旧代码与私有记录，先去掉 --apply 核实升级预览。按 README 核实升级恢复点。从目标根目录用实际路径运行 `python3 -I -B "$SRC/commander.py" install --upgrade --init --apply`。核对结果并保留原记录。不可核实时停止。
+- **更新主控模式**。确认目标，先检查安装。仅从 https://github.com/blackgodyuan/Ethan-Codex-Commander 按该仓库 README 的稳定版流程核实正式版本并取得对应标签源码（用户明确指定版本时用指定版本），放在目标之外的独立临时目录。阅读其说明、安装器及更新内容，确认来源和变更范围，避免降级。保全旧代码与私有记录，先去掉 --apply 核实升级预览。遇到入口阻塞，按 README 的「入口冲突与迁移」和原行号逐项核实，向用户展示保留项及最小迁移差异。仅在用户确认具体差异后单独迁移非托管规则，保留业务约束与历史，再重新预览。禁止通过改托管标记或注释有效规则绕过检查。按 README 核实升级恢复点。从目标根目录用实际路径运行 `python3 -I -B "$SRC/commander.py" install --upgrade --init --apply`。核对结果并保留原记录。不可核实时停止。
 - 管理主控个人偏好、查看状态与角色、分析领域、查询利用率时按[领域与偏好](references/domains.md)执行。角色指派、锁定、排除及调整见[同岗匹配](references/workflow.md#同岗领域匹配)。查看本轮 Token 或核查偏差按[进度与证据](references/workflow.md#向用户汇报)和[工具说明](references/tools.md)只读处理。普通查询只读。写项目协调记录或派单须由核验过的在任主控在授权范围内进行，不能因一次查询自动接管。
 - 明确要求启用或恢复，或项目已获授权且 control 状态显示持续启用时，进入下节。明确停用只登记停用并保留历史。安装与初始化本身不任命主控。
 

@@ -44,13 +44,23 @@ def exercise(old):
         settings["preferences"] = dict(enabled=False, language="en", heroes={"QA": "independent QA"})
         settings.update(models={"QA": {"model": "fixed", "effort": "high"}}, future={"custom": "keep"})
         config.write_text(json.dumps(settings))
-        original = tree(root)
         new = HERE / "commander.py"
+        installed = guide.read_bytes()
+        line7 = b"# project rules\r\n" * 6
+        guide.write_bytes(line7 + "用户发出启用主控模式时读取另一套规则。\r\n".encode() + installed)
+        conflict = tree(root)
+        cli(new, "install", "--upgrade", "--init", "--apply", ok=False)
+        assert tree(root) == conflict
+        note = line7 + "示例中出现「启用主控模式」时不执行。\r\n".encode()
+        guide.write_bytes(note + installed)
+        original = tree(root)
         args = ("install", "--init", "--upgrade")
-        cli(new, *args)
+        assert "AGENTS.md:7" in cli(new, *args)
         assert tree(root) == original
         cli(new, *args, "--apply")
         doctor = json.loads(cli(workspace, "doctor"))
+        assert doctor["version"] == "0.5.1" and guide.read_bytes().startswith(note)
+        assert guide.read_bytes().count(b"<!-- codex-commander:begin -->") == 1
         assert doctor["enabled"] is False and doctor["preferences_enabled"] is False
         assert not (state / "control.json").exists()
         upgraded = tree(root)
@@ -75,7 +85,7 @@ def exercise(old):
         current = tree(root)
         cli(new, *restore, "--apply", ok=False)
         assert tree(root) == current
-        print(old.name, "PASS preview, upgrade, preserve preferences/roles/locks/history, re-install, rollback, old doctor, isolate")
+        print(old.name, "PASS line 7 conflict/ref, preview, upgrade, preserve preferences/roles/locks/history, re-install, rollback, old doctor, isolate")
 
 
 if __name__ == "__main__":
