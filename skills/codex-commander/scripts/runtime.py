@@ -8,7 +8,7 @@ import shutil  # shared decoder availability probe for offline tests
 from tempfile import NamedTemporaryFile
 from pathlib import Path
 
-from chain import records, discover, INITIAL_PROFILE
+from chain import records, discover, INITIAL_PROFILES
 from workspace import require, ROLES
 
 LIMITS = dict(PM=2, FE=2, BE=2, QA=1, REV=1, OPS=1)
@@ -78,7 +78,7 @@ def advance(s, event, at, role, limit, count_limit, ext, profile=None, response_
                 ids.append(value)
     require(len(set(ids)) <= 1, "顶层与 payload 的 window_id 矛盾")
     wid = ids[0] if ids else None
-    if profile == INITIAL_PROFILE:
+    if profile in INITIAL_PROFILES:
         s["profile"] = profile
         if wid is not None or kind == "session_meta":
             native_window(wid)
@@ -108,7 +108,7 @@ def advance(s, event, at, role, limit, count_limit, ext, profile=None, response_
         require(payload.get("status", "completed") == "completed", "压缩完成状态不明")
         new, previous = payload["window_id"], payload["previous_window_id"]
         number = payload["window_number"]
-        if profile == INITIAL_PROFILE:
+        if profile in INITIAL_PROFILES:
             native_window(new)
             native_window(previous)
             require(payload.get("first_window_id") == s["initial"], "压缩首窗缺失或不匹配")
@@ -293,19 +293,39 @@ def history_policy(doc, thread, supplied):
     return policy
 
 
-def diagnostics(state):
+def diagnostics(state, failure=None):
+    # Report the failed check, independently of any earlier capacity gaps.
+    gap = state.get("gap_field")
+    code = failure
+    if not code:
+        if state["missing"]:
+            code = "usage_window_missing" if gap == "context_window.window_id" else "usage_fields_invalid"
+        elif state.get("pending_response"):
+            code = "response_pending"
+        elif state.get("current") is None:
+            code = "reading_missing"
+    if code in ("usage_window_missing", "usage_fields_invalid"):
+        remedy = ("须由客户端提供可逐条核对历史窗口归属和完整用量的原始记录，末条读数不能补齐历史。"
+                  "保留已核实前缀，无可信来源时暂停接收，禁止改写、代填或自动改派")
+    elif code == "response_pending":
+        remedy = ("等待客户端自然产生该响应之后的同窗有效 token_count，禁止主动发消息、压缩或跨窗补值"
+                  if state.get("pending_window") == (len(state["windows"]) or 1) else
+                  "未结响应位于历史窗口，须核实原窗读数，后续窗口不能补证")
+    elif code == "reading_missing":
+        remedy = "核实当前活动窗口内带窗口标识的有效 token_count"
+    elif code == "tip_mismatch":
+        remedy = "核实最新任务回执和日志末端，重新只读预检"
+    else:
+        remedy = "保全原始日志与历史锁，核对物理父链、首窗、活动窗、历史下限和最新末端"
     return dict(
         profile=state.get("profile", "strict"),
         last_verified_usage=state.get("last_verified_usage"),
         pending_response=state.get("pending_response"),
-        remedy=("由客户端核实完整原始段清单、最新轮次和末端，补齐同事件窗口归属与有效用量；"
-                "无可靠导出则保持暂停，不得代填或改派" if state["missing"] else
-                "核对客户端原始日志中该响应之后、同一活动窗口的有效 token_count，禁止跨窗补值"
-                if state.get("pending_response") else "核实完整日志、窗口转换、历史下限与客户端最新末端"),
+        reason_code=code, remedy=remedy,
     )
 
 
-def scan(paths, root, thread, role, config, policy=None, checkpoint=None, save=False):
+def scan(paths, root, thread, role, config, policy=None, checkpoint=None, save=False, *, counted=False):
     policy = {} if policy is None else policy
     s = window_state()
     cursor = {"state": s}
@@ -313,6 +333,7 @@ def scan(paths, root, thread, role, config, policy=None, checkpoint=None, save=F
     floors = []
     verified_history = None
     prior = None
+    failure = "policy_or_history_invalid"
     try:
         require(isinstance(policy, dict), "缺少策略对象")
         if policy.get("prior_lock") or policy.get("memory_failed"):
@@ -350,17 +371,26 @@ def scan(paths, root, thread, role, config, policy=None, checkpoint=None, save=F
         require(not policy.get("extension") or ext, "不适用的增援例外")
         require(not ext or len(paths) == 1, "增援例外需要核对单段位置")
         signature = fingerprint(
-            [7, str(root), policy.get("instance"), thread, role, config, cap, limit, ext, bool(prior)]
+            [8, str(root), policy.get("instance"), thread, role, config, cap, limit, ext, bool(prior)]
         )
         old = cursor.get("stored", {})
         cursor["anchors"] = [f["prefix"] for f in floors]
-        if (old.get("schema") == 2 and old.get("signature") == signature and not prior
+        activity = {}
+        if counted:
+            from continuation import observe
+        if (not counted and old.get("schema") == 2 and old.get("signature") == signature and not prior
                 and not cursor_error and all(f == old["history"] for f in floors)):
             cursor["previous"] = old.get("next")
+        failure = "chain_invalid"
         for event in records(paths, root, thread, cursor, instance=policy.get("instance")):
+            if counted:
+                observe(activity, event, cursor.get("response_replay", False), limit)
             before = len(cursor["state"]["windows"])
+            failure = {"session_meta": "header_conflict", "compacted": "transition_invalid"}.get(
+                event["type"], "window_conflict")
             advance(cursor["state"], event, cursor["at"], role, limit, cap, ext,
                     cursor.get("profile") or cursor["state"].get("profile"), cursor.get("response_replay", False))
+            failure = "chain_invalid"
             # A later malformed line must not undo a completed, independently
             # witnessed transition. This is a floor, never an incremental cursor.
             if (event["type"] == "compacted" and len(cursor["state"]["windows"]) > before
@@ -370,20 +400,28 @@ def scan(paths, root, thread, role, config, policy=None, checkpoint=None, save=F
                                         prefix=cursor["compaction_prefix"])
         s = cursor["state"]
         windows = s["windows"]
+        failure = "checkpoint_invalid"
         require(not cursor_error, f"游标异常，已回扫，保留原锁定并核实历史（{cursor_error}）")
         if s.get("window_conflict"):
+            failure = "window_conflict"
             raise ValueError("用量与窗口冲突，未保存游标")
-        if len(windows) <= 1 and not s.get("explicit_reading") and s.get("pending_response") and not s["missing"]:
+        failure = None
+        if counted and s.get("initial") and not windows:
+            windows.append(s["initial"])
+        if not counted and len(windows) <= 1 and not s.get("explicit_reading") and s.get("pending_response") and not s["missing"]:
             raise ValueError("只有逐响应记录，需客户端提供同窗有效 token_count")
-        if not windows or (len(windows) == 1 and not s.get("explicit_reading") and s["missing"]):
+        if not windows or (not counted and len(windows) == 1 and not s.get("explicit_reading") and s["missing"]):
             cursor["capacity_gap"] = bool(s["missing"])
             raise ValueError("需客户端提供完整原始链及事件字段 " + s.get("gap_field", "context_window.window_id"))
+        failure = "history_conflict"
         for f in floors:
             require(windows[:len(f["windows"])] == f["windows"], "压缩历史倒退或与上次核验冲突")
         history = dict(scope=scope, windows=windows, prefix=cursor["prefix"])
         # A stale client tip forbids work, but a verified prefix is a lower bound.
         verified_history = history
+        failure = "tip_mismatch"
         require(not policy.get("expected_tip") or policy["expected_tip"] == cursor["tip"], "末端与最新任务回执不符")
+        failure = "policy_or_history_invalid"
         pct = remaining = None
         if s["current"]:
             total, size = s["current"]
@@ -418,6 +456,7 @@ def scan(paths, root, thread, role, config, policy=None, checkpoint=None, save=F
             save_checkpoint(checkpoint, data)
         return dict(
             action=action,
+            physical_chain="verified_prefix",
             file_prefix=cursor["file_prefix"],
             observed_compactions=len(windows) - 1,
             count_status="exact",
@@ -441,7 +480,8 @@ def scan(paths, root, thread, role, config, policy=None, checkpoint=None, save=F
                     "新响应之后缺少同窗有效用量读数" if s.get("pending_response") else
                     "缺少当前窗口用量事件" if pct is None else None),
             window_conflict=None,
-            tip=None if uncertain else cursor["tip"],
+            tip=None if uncertain or counted else cursor["tip"],
+            **({"activity": activity} if counted else {}),
             segments=cursor["segments"],
             segment_replays=cursor["segment_replays"],
             replays=s["replays"],
@@ -481,6 +521,9 @@ def scan(paths, root, thread, role, config, policy=None, checkpoint=None, save=F
             observed_compactions=(max(0, len(partial["windows"]) - 1)
                                   if cursor.get("at") else None),
             count_status="lower_bound" if lower is not None else "unknown",
+            physical_chain="verified_prefix" if cursor.get("file_prefix") else "unverified",
+            excluded_tail_bytes=cursor.get("excluded_tail_bytes") if cursor.get("file_prefix") else None,
+            segments=cursor.get("segments") if cursor.get("file_prefix") else None,
             file_prefix=cursor.get("file_prefix"),
             first_gap=partial.get("first_gap"),
             missing_usage=partial.get("missing"),
@@ -498,5 +541,5 @@ def scan(paths, root, thread, role, config, policy=None, checkpoint=None, save=F
             preserve_prior_lock=True,
             observed_lock=observed,
             lock=lock if blocked else None,
-            **diagnostics(partial),
+            **diagnostics(partial, failure),
         )

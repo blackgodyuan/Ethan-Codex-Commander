@@ -59,7 +59,7 @@ def exercise(old):
         assert tree(root) == original
         cli(new, *args, "--apply")
         doctor = json.loads(cli(workspace, "doctor"))
-        assert doctor["version"] == "0.5.3" and guide.read_bytes().startswith(note)
+        assert doctor["version"] == "0.5.4" and guide.read_bytes().startswith(note)
         assert guide.read_bytes().count(b"<!-- codex-commander:begin -->") == 1
         assert doctor["enabled"] is False and doctor["preferences_enabled"] is False
         assert not (state / "control.json").exists()
@@ -165,7 +165,7 @@ def active_upgrade(old):
             assert current == tree(site.root)
             site.cli(new, *install, "--apply")
             doctor = json.loads(site.cli(SCRIPTS / "workspace.py", "doctor"))
-            assert doctor["version"] == "0.5.3" and doctor["revision"] == 8
+            assert doctor["version"] == "0.5.4" and doctor["revision"] == 8
             assert doctor["persistent"] and doctor["enabled"] and not doctor["preferences_enabled"]
             assert doctor["installation"] == "verified" and doctor["state"] == "ready"
             now = site.control("status")
@@ -265,7 +265,7 @@ def handoff_upgrade(old, version, full):
         s.cli(cli,*upgrade,"--apply")
         doctor = lambda: json.loads(s.cli(SCRIPTS/"workspace.py","doctor"))
         diag = doctor()
-        assert diag["version"] == "0.5.3" and diag["installation"] == "verified"
+        assert diag["version"] == "0.5.4" and diag["installation"] == "verified"
         assert diag["state"] == "ready" and diag["workflow"]["classification"] == "unmanaged"
         assert diag["persistent"] and diag["enabled"] and not diag["preferences_enabled"]
         installed = tree(root)
@@ -364,7 +364,7 @@ if __name__ == "__main__":
         if manager.is_file() and 'VERSION = "0.5.1"' in manager.read_text():
             active_upgrade(old)
             ordinary_upgrade(old)
-        for version in ("0.5.1", "0.5.2", "0.5.3-rc.1", "0.5.3-rc.2"):
+        for version in ("0.5.1", "0.5.2", "0.5.3-rc.1", "0.5.3-rc.2", "0.5.3", "0.5.4-rc.1", "0.5.4-rc.2"):
             if manager.is_file() and ('VERSION = "' + version + '"') in manager.read_text():
                 for full in (False, True):
                     handoff_upgrade(old, version, full)

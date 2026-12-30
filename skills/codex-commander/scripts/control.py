@@ -13,6 +13,7 @@ from work import memory
 
 
 import ledger
+import continuation
 import handoff
 import pointer_tx
 from manage import exclusive, idle
@@ -92,7 +93,17 @@ def inspect_actor(root, doc, d, seat, cfg, save=False):
     actor = doc["seats"][seat]
     thread = actor["thread"]
     require(d["thread"] == thread and actor["generation"] == d["generation"], "非在任代次")
+    if "context" in d:
+        require(not actor["temporary"], "临时岗位按原规则核实")
+        role = "controller" if seat == "CTRL" else actor["role"]
+        return continuation.inspect(root, doc, d, role, cfg)
     require(d.get("latest_verified") is True and d.get("tip") and d.get("files"), "须核对任务最新日志末端")
+    prior = doc.get("contexts", {}).get(thread)
+    if prior:
+        # A full capacity report must not narrow a previously bound inventory.
+        observed = continuation.inventory(prior["log_root"], thread)
+        require(sorted(map(Path, d["files"])) == sorted(observed), "需覆盖已核实的完整会话范围")
+        doc.setdefault("_inventories", []).append((prior["log_root"], thread, observed))
     policy = history_policy(doc, thread, d.get("policy", {}))
     policy.update(task=d.get("task"), temporary=actor["temporary"], expected_tip=d["tip"])
     if actor["temporary"] and policy.get("extension"):
@@ -116,6 +127,8 @@ def inspect_actor(root, doc, d, seat, cfg, save=False):
 
 
 def remember(doc, thread, result):
+    if result.get("context_binding"):
+        doc.setdefault("contexts", {})[thread] = result["context_binding"]
     if result.get("history"):
         doc.setdefault("floors", {})[thread] = result["history"]
     if result.get("lock"):
@@ -134,6 +147,9 @@ def eligible(root, doc, d, seat, cfg, inspected=None):
     require(not actor["temporary"] or actor["task"] == d["task"], "增援不得跨任务")
     result = inspected or inspect_actor(root, doc, d, seat, cfg, doc.get("_save", False))
     remember(doc, actor["thread"], result)
+    if "context" in d:
+        continuation.local(d, actor, result)
+        return actor
     action = result["action"]
     if d.get("action") == "accept":
         require(result.get("chain") == "verified_prefix" and result.get("window_chain") == "verified"
@@ -182,7 +198,7 @@ def fresh(doc, thread, handoff_key=None):
         and all(t["old"] != thread and t.get("receiver") != thread for t in doc["transfers"].values())
         and all(k == handoff_key or t.get("appointment", {}).get("receiver") != thread
                 for k, t in doc["transfers"].items())
-        and thread not in doc["locks"],
+        and thread not in doc.get("retired", {}) and thread not in doc["locks"],
         "会话在任、已交出或已被指定",
     )
 
@@ -304,6 +320,7 @@ def scope(d):
 
 def verify_reviewer(root, doc, d, cfg, reviewer, operator):
     proof = d.get("reviewer_proof", {})
+    require("context" not in proof, "外部复核须原完整证据")
     seat = next((k for k, v in doc["seats"].items() if v["thread"] == reviewer), None)
     require(
         seat and seat != "CTRL" and reviewer != operator and proof.get("thread") == reviewer, "指定在任的独立复核人"
@@ -349,6 +366,26 @@ def role_switch(root, doc, d, cfg, seat):
             require((who, generation) == (d["thread"], d["generation"]), "接收人身份不符")
         else:
             require((who, generation) == (t["receiver"], t["new_generation"]), "缺少指定接收方材料")
+    counted = "context" in proof
+    if counted:
+        require(not actor["temporary"] and not d.get("high_risk"), "仅常驻普通本地接续")
+        require(d.get("inflight_checked") is True and d.get("receiver_authorized") is True, "在途或任命待核")
+        seven(d)
+        nonempty(d["references"], *QUESTIONS)
+        handoff.quiet(root, doc, d)
+        origin = d["origin"]
+        prior = actor if action == "stop" else dict(thread=t["old"], generation=t["generation"])
+        require(origin["thread"] == prior["thread"] and origin["generation"] == prior["generation"],
+                "原岗身份或代次变化")
+        seen = continuation.inspect(root, doc, origin, actor["role"], cfg)
+        remember(doc, origin["thread"], seen)
+        if action != "stop":
+            require(all(d[k] == t[k] for k in ("boundaries", "rollback", "next_owner"))
+                    and t.get("counted") and t["policy_digest"] == fingerprint(cfg)
+                    and t["index_digest"] == fingerprint(d["index"]), "交接模式、指针或策略变化")
+        doc.setdefault("_inventories", [])
+    elif action != "stop":
+        require(not t.get("counted"), "同一交接须保持原核验方式")
     shadow = dict(doc, seats=dict(doc["seats"]), _save=False)
     shadow["seats"][seat] = dict(actor, thread=who, generation=generation, status="active")
     shadow["floors"] = doc.setdefault("floors", {})
@@ -367,6 +404,9 @@ def role_switch(root, doc, d, cfg, seat):
     transfer(doc, d, seat)
     if action == "stop":
         doc["transfers"][key]["appointment"] = dict(receiver=who, new_generation=generation)
+        if counted:
+            doc["transfers"][key].update(counted=True, policy_digest=fingerprint(cfg),
+                                          index_digest=fingerprint(d["index"]))
     return {"phase": doc["transfers"][key]["phase"]}
 
 
@@ -463,6 +503,8 @@ def transition(root, doc, d, cfg, apply):
     require(d.get("authority_verified") is True, "缺原始批准依据")
     owner = doc["seats"][seat]
     require(not owner["temporary"] or owner["task"] == d["task"], "增援不得跨任务")
+    if action == "replace_exhausted":
+        return handoff.replace_exhausted(root, doc, d, cfg, apply)
     if action == "reassign_receiver":
         return handoff.reassign(root, doc, d, cfg, apply)
     if action in ("stop", "receive", "yield", "take", "confirm"):
@@ -480,6 +522,8 @@ def transition(root, doc, d, cfg, apply):
             transfer(doc, d, seat)
             tx = doc["transfers"][d["handoff"]]
             tx["appointment"] = report["appointment"]
+            if "context" in d["receiver"]:
+                tx["counted"] = True
             tx["index_digest"] = report["indexes"]["digest"]
             tx["policy_digest"] = fingerprint(cfg)
             tx.setdefault("references", {})[action] = d["references"]
@@ -560,7 +604,26 @@ def transition(root, doc, d, cfg, apply):
             and actor["status"] in ("active", "stopped"),
             "旧代不得确认",
         )
+        continuation.verify_finish(root, doc, d)
         return ledger.finish(doc, d)
+    if action == "revoke" and "withdrawal_approval" in d:
+        # Subtraction only. No authority to finish work or erase an existing lock.
+        nonempty(d, "withdrawal_approval", "evidence")
+        g = doc["grants"][d["grant"]]
+        require(seat == "CTRL" and owner["thread"] == d["thread"] == g["controller"]
+                and owner["generation"] == d["generation"] == g["count_basis"]["CTRL"][1]
+                and owner["status"] == "active" and doc["enabled"] and g["scope"] == scope(d)
+                and g["active"] and g["approval"] == d["approval"] != d["withdrawal_approval"]
+                and d.get("user_request") is True and d.get("unused_verified") is True
+                and g["scope"]["operation"] in LOCAL and g["scope"]["environment"] == "local"
+                and d["grant"] not in doc.get("writes", {})
+                and not any(r["state"] == "unknown" for r in doc["operations"].values()),
+                "仅原在任主控可按独立批准撤回同范围未消费的本地许可")
+        observed = continuation.inspect(root, doc, d, "controller", cfg)
+        require(observed["compactions"] >= observed["cap"], "未到限请按原路径撤销")
+        remember(doc, d["thread"], observed)
+        g.update(active=False, withdrawal=dict(approval=d["withdrawal_approval"], evidence=d["evidence"]))
+        return dict(eligible=False, withdrawn=True)
     actor = eligible(root, doc, d, seat, cfg)
     if action == "feedback":
         from work import record_feedback
@@ -646,6 +709,7 @@ def transition(root, doc, d, cfg, apply):
                 "已有其他活动版本",
             )
             doc["latest"][d["task"]] = d["version"]
+        extra.update(continuation.grant_terms(root, doc, d))
         grants[d["grant"]] = dict(
             **extra,
             scope=fields,
@@ -678,6 +742,7 @@ def transition(root, doc, d, cfg, apply):
         "动作不可代用",
     )
     require(doc.get("latest", {}).get(d["task"]) == d["version"], "非当前任务版本")
+    continuation.validate_use(root, doc, d, grant, cfg)
     if action in ("write", "accept"):
         ctrl = doc["seats"]["CTRL"]
         require(
@@ -729,6 +794,9 @@ def transition(root, doc, d, cfg, apply):
             and grant["unit"] == d.get("unit"),
             "派单接收代次或工作项已变",
         )
+        if "count_basis" in grant:
+            require(continuation.generation_basis(doc, d["target"]) == grant["count_basis"][d["target"]],
+                    "派单后接收人已压缩或换代")
         result = ledger.dispatch(doc, d, receiver)
         grant["active"] = False
         return result
@@ -736,7 +804,8 @@ def transition(root, doc, d, cfg, apply):
         ledger.check_write(root, doc, dict(d, administrative=grant["administrative"]), cfg, actor)
         grant["active"] = False
         doc.setdefault("writes", {})[d["grant"]] = dict(
-            fields, state="active", thread=d["thread"], role=actor["role"]
+            fields, state="active", thread=d["thread"], role=actor["role"],
+            **({"change": grant["change"]} if "change" in grant else {})
         )
         if seat != "CTRL":
             for entry in doc.get("candidates", {}).values():
@@ -834,8 +903,9 @@ def execute(root, instance, d, apply=False):
         doc["_save"] = apply
         try:
             result = transition(root, doc, d, cfg, apply)
+            continuation.recheck(doc)
         except (ValueError, KeyError, TypeError, OSError, AttributeError):
-            facts = ("locks", "floors", "lock_history")
+            facts = ("locks", "floors", "lock_history", "contexts")
             if apply and any(original.get(k) != doc.get(k) for k in facts):
                 original.update({k: doc[k] for k in facts if k in doc})
                 persist(state, original)

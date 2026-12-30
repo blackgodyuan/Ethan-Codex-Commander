@@ -59,6 +59,7 @@ SKILL = [
     "assets/memory.md",
     "references/tools.md",
     "scripts/runtime.py",
+    "scripts/continuation.py",
     "scripts/meter.py",
     "scripts/work.py",
     "scripts/chain.py",
@@ -249,8 +250,8 @@ def main():
         check(not args.apply, "安装外诊断只读")
         check(not (root / "AGENTS.override.md").exists(), "项目入口存在覆盖指令")
         manifest = snapshot(root).manifest
-        check(manifest and manifest.get("version") in ("0.5.1", "0.5.2", "0.5.3-rc.1", "0.5.3-rc.2", VERSION),
-              "只支持完整的 v0.5.1、v0.5.2、v0.5.3-rc.1、v0.5.3-rc.2 或本版")
+        check(manifest and manifest.get("version") in ("0.5.1", "0.5.2", "0.5.3-rc.1", "0.5.3-rc.2", "0.5.3", "0.5.4-rc.1", "0.5.4-rc.2", VERSION),
+              "只支持完整的 v0.5.1、v0.5.2、v0.5.3-rc.1、v0.5.3-rc.2、v0.5.3、v0.5.4-rc.1、v0.5.4-rc.2 或本版")
         from control import execute
         request = json.load(sys.stdin)
         check(request["action"] == "preflight", "只接受预检")

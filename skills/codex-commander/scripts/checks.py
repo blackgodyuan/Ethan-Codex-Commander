@@ -97,9 +97,14 @@ def main():
     root = verify(args.project)
     data = json.load(sys.stdin) if args.action == "control" else None
     recovery = data.get("action") if isinstance(data, dict) else None
-    require(status(root, recovery) == "ready", "先核实项目初始化状态")
     state = root / ".commander"
-    instance = json.loads((state / "identity.json").read_bytes())["instance"]
+    if args.action == "control" and args.apply:
+        # execute checks status and the on-disk instance inside exclusive().
+        # A second, unlocked snapshot can see files mid-move during bootstrap.
+        instance = data["instance"]
+    else:
+        require(status(root, recovery) == "ready", "先核实项目初始化状态")
+        instance = json.loads((state / "identity.json").read_bytes())["instance"]
     if args.action in ("usage","meter"):
         if args.log_root or args.date:
             require(args.log_root and args.date and not args.files, "指定日志根和日期，或明确文件清单")
@@ -107,7 +112,7 @@ def main():
             require(any(a["thread"]==args.thread for a in doc["seats"].values()) or
                     any(t["old"]==args.thread for t in doc["transfers"].values()), "发现模式仅查已登记线程")
             args.files = discover(args.log_root,args.date,args.thread)
-        require(args.files, "缺少已授权文件清单")
+        require(args.files or (args.action == "usage" and args.policy), "缺少已授权文件清单")
     if args.action == "usage":
         policy = json.load(sys.stdin) if args.policy else {}
         policy["instance"] = instance
@@ -127,6 +132,12 @@ def main():
                         and actor["temporary"]==policy.get("temporary",False)
                         and policy.get("authorized") is True and policy.get("identity_verified") is True,
                         "仅授权在任者可保存检查点")
+            if "context" in policy:
+                from continuation import measure
+                require(not args.save and not args.log_root, "次数核实仅读取已授权完整目录，不写用量游标")
+                return measure(root, doc, args.thread, args.role, settings(state/"settings.json"), policy,
+                               policy["context"], args.files or None)
+            require(args.files, "缺少已授权文件清单")
             result = scan(args.files, root, args.thread, args.role, settings(state/"settings.json"),
                           policy, cursor(state, instance, args.thread), args.save)
             if args.save:

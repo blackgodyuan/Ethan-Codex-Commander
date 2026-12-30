@@ -2,7 +2,7 @@
 from workspace import require
 from runtime import advance, fingerprint, window_state
 
-METER_VERSION = 6
+METER_VERSION = 7
 COUNTER_GAP = "累计读数不连续"
 FIELDS = ("input_tokens", "cached_input_tokens", "output_tokens", "total_tokens")
 

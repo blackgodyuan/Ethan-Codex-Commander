@@ -1,14 +1,16 @@
 # Ethan Codex Commander
 
-**v0.5.3** · 项目级 Codex Skill · Python 3.9+ 标准库 · macOS 本地测试
+**v0.5.4 · 正式版** · 项目级 Codex Skill · Python 3.9+ 标准库 · macOS 本地测试
 
-**接续前请先核实证据。** 续段沿用首窗的兼容范围仅限符合 [日志证据要求](skills/codex-commander/references/handoff-check.md#日志证据)的 Codex Rust 0.180.0 分页格式子集。隔离测试使用合成日志，未验证具体 Desktop 构建。接收方缺少逐事件窗口归属、最新响应后的同窗有效读数或完整历史时，保持暂停，不得正式停写或接管。
+**先用项目外只读预检确认接续条件。** 本版仅对符合[日志证据要求](skills/codex-commander/references/handoff-check.md#日志证据)的 Rust 0.180.0 或 Desktop 0.180.0-alpha.5.1 分页子集沿用线程首窗。已用合成数据验证。能读取压缩次数不表示能接收。目标 Desktop 常驻主控与六岗的普通、可恢复本地工作可[按会话和压缩次数接续](skills/codex-commander/references/handoff-check.md#按会话和压缩次数接续)。逐条用量缺少窗口 ID 时保留缺口，Token 只作预警。须独立核实完整日志和实际轮次，达到次数额度提前暂停。原证据路径、高风险和外部动作保留原要求。升级不授予权限。
+
+**主控恢复顺序**　[先核实停点和备份，再按原阶段恢复](skills/codex-commander/references/handoff-check.md#主控恢复流程)。若原主控已超额，仍可在满足移交条件时办理交接。新主控确认就任后按任务申请新的业务授权。
 
 升级不会自动建档或解除历史锁。首次建档仅限能独立批准的项目所有者本人在独占账户下操作。已有交接或未结事务时，按[接续与升级手册](skills/codex-commander/references/handoff-check.md)核对原停点。
 
-[v0.5.3 安装包与 SHA-256](https://github.com/blackgodyuan/Ethan-Codex-Commander/releases/tag/v0.5.3) · [更新记录](CHANGELOG.md) · [受控操作和签收](skills/codex-commander/references/control.md) · [运行复盘与反馈](#运行复盘与反馈)
+[v0.5.4 安装包与 SHA-256](https://github.com/blackgodyuan/Ethan-Codex-Commander/releases/tag/v0.5.4) · [更新记录](CHANGELOG.md) · [受控操作和签收](skills/codex-commander/references/control.md) · [运行复盘与反馈](#运行复盘与反馈)
 
-**从 v0.5.1 升级前**，先备份并检查是否有未完成的交接、索引事务或外部操作。若已经停写但尚未完成交接，请保留原登记和锁，按[接续与升级手册](skills/codex-commander/references/handoff-check.md)从项目外运行只读预检。不要重复停写或覆盖安装。
+**从已安装版本升级前**，先备份并检查是否有未完成的交接、索引事务或外部操作。若已经停写但尚未完成交接，请保留原登记和锁，按[接续与升级手册](skills/codex-commander/references/handoff-check.md)从项目外运行只读预检。不要重复停写或覆盖安装。
 
 安装预览和 `doctor` 的 `workflow` 分别检查任务收尾和交接的索引条件。`blocked` 时先核对缺失、冲突或过期的材料。`requires_preflight` 表示还需核验身份、权限和当前任务。安装不会自动迁移旧记录、派单或接管项目。
 
@@ -35,7 +37,7 @@
 已有安装时可在目标项目中发送以下更新指令。
 
 ```text
-请按 https://github.com/blackgodyuan/Ethan-Codex-Commander 的 README 将本项目的 Codex Commander 升级到 v0.5.3。先核实版本、在途任务和自定义规则，备份入口、Skill 和私有记录，预览无冲突后执行升级并运行 doctor，报告结果和回退限制。保留已有偏好和历史，不接管业务或发布。
+请按 https://github.com/blackgodyuan/Ethan-Codex-Commander 的 README 将本项目的 Codex Commander 升级到 v0.5.4。先核实版本、在途任务和自定义规则，备份入口、Skill 和私有记录，预览无冲突后执行升级并运行 doctor，报告结果和回退限制。保留已有偏好和历史，不接管业务或发布。
 ```
 
 ## 第一次启用与领域分析
@@ -87,7 +89,7 @@ v0.2.0 起支持离线卸载。它只移除项目级 Skill 和 `AGENTS.md` 中�
 安装和升级使用相同检查。先验证原安装清单、官方托管段和 Skill 文件，再按原始行号检查 `AGENTS.md` 的其余部分。诊断列出位置、类别、命中词和建议，省略同一行的项目私有正文。已有项目升级时可以先发送以下指令。
 
 ```text
-用 Ethan-Codex-Commander 官方 v0.5.3 只读预览升级，保留现有 AGENTS.md。逐项说明入口检查结果，若有冲突，先给我看按行的迁移差异。不要改文件或接管任务。
+用 Ethan-Codex-Commander 官方 v0.5.4 只读预览升级，保留现有 AGENTS.md。逐项说明入口检查结果，若有冲突，先给我看按行的迁移差异。不要改文件或接管任务。
 ```
 
 | 分类 | 示例或证据 | 安装器的处理 |
@@ -112,11 +114,11 @@ v0.2.0 起支持离线卸载。它只移除项目级 Skill 和 `AGENTS.md` 中�
 仅当用户本人明确要求安装、更新或卸载时执行对应操作。阅读、提问、引用示例或否定句不授权写入。无需用户填写本机路径。只处理用户指定的当前项目，不要提交、推送、建会话或接管业务。
 
 1. 确认当前会话所属的实际目标项目根目录。Git 项目使用仓库根。先检查 Python 版本、项目规范、原有改动和是否有冲突或其他写入。多项目或目标不明确时先核实。不要以下载目录代替用户的项目。
-2. **全新安装或更新**时，从本仓库取得源码并放在项目外的独立临时目录。优先核对[最新正式发布](https://github.com/blackgodyuan/Ethan-Codex-Commander/releases/latest)与版本标签，排除草稿、预发布和 dev。客户指定版本时核对指定标签。下面示例仅在核实 v0.5.3 正式发布和标签后使用，若最新正式版更新则使用对应标签及其说明。若尚无正式 Release，可用与稳定 main 的 README 明确对应且已核实的版本标签。无法核实来源、版本或完整性则停止，不自动改用开发分支。检查来源和脚本，进入目标项目根目录，将 `SRC` 设为包含 `commander.py` 的实际源码目录的绝对路径。以下为首次安装的完整示例，在目标项目中运行，保持同一个终端上下文。
+2. **全新安装或更新**时，从本仓库取得源码并放在项目外的独立临时目录。优先核对[最新正式发布](https://github.com/blackgodyuan/Ethan-Codex-Commander/releases/latest)与版本标签，排除草稿、预发布和 dev。客户指定版本时核对指定标签。下面示例仅在核实 v0.5.4 正式发布和标签后使用，若最新正式版更新则使用对应标签及其说明。若尚无正式 Release，可用与稳定 main 的 README 明确对应且已核实的版本标签。无法核实来源、版本或完整性则停止，不自动改用开发分支。检查来源和脚本，进入目标项目根目录，将 `SRC` 设为包含 `commander.py` 的实际源码目录的绝对路径。以下为首次安装的完整示例，在目标项目中运行，保持同一个终端上下文。
 
 ```sh
 SRC="$(mktemp -d)" &&
-  git clone --depth 1 --branch v0.5.3 https://github.com/blackgodyuan/Ethan-Codex-Commander.git "$SRC" &&
+  git clone --depth 1 --branch v0.5.4 https://github.com/blackgodyuan/Ethan-Codex-Commander.git "$SRC" &&
   python3 -I -B "$SRC/commander.py" install --init --apply
 ```
 
@@ -132,14 +134,14 @@ SRC="$(mktemp -d)" &&
 
 ```sh
 # 将本版 Release 的安装包和同名 .sha256 文件放在当前目录
-shasum -a 256 -c codex-commander-0.5.3.zip.sha256 &&
-  unzip codex-commander-0.5.3.zip &&
+shasum -a 256 -c codex-commander-0.5.4.zip.sha256 &&
+  unzip codex-commander-0.5.4.zip &&
   cd codex-commander || exit 1
 python3 --version
 python3 -I -B commander.py --help
 ```
 
-核对版本为 0.5.3。受控写入依赖本机 POSIX 目录互斥。没有可靠互斥时仅做只读诊断。
+核对版本为 0.5.4。受控写入依赖本机 POSIX 目录互斥。没有可靠互斥时仅做只读诊断。
 
 ### 2. 创建练习项目并预览
 
@@ -193,7 +195,7 @@ python3 -I -B commander.py install --project "$PROJECT" --init --apply
 | QA 测试 / REV 审核 | 可复现的测试结果、独立审核与复查 |
 | OPS 运维 | 获得明确授权后的环境核对、发布证据与回退方案 |
 
-已确认同一需求的补充、返工和复测优先交给原角色。跨需求依据业务相关性、状态、独立性与上下文余量判断。首次进入 70% 至交接线之间时，角色保存工作记忆，结合剩余空间、预期增量和交接预留判断能否接相关短单。
+以下阈值说明适用于完整容量路径。已确认同一需求的补充、返工和复测优先交给原角色。跨需求依据业务相关性、状态、独立性与上下文余量判断。首次进入 70% 至交接线之间时，角色保存工作记忆，结合剩余空间、预期增量和交接预留判断能否接相关短单。
 
 | 身份 | 默认完成压缩次数上限 | 达到默认 80% 并锁定交接的窗口 |
 | --- | ---: | --- |
@@ -258,7 +260,7 @@ python3 -I -B "$D" stats --last 10
 
 ### 升级
 
-从 v0.1.0、v0.2.0、v0.3.0、v0.4.0、v0.5.0、v0.5.1、v0.5.2 或已核实的本地候选版本（v0.5.0、v0.5.2、v0.5.3 的 rc.1 与 rc.2）升级时先结束在途写入，在项目外私有目录备份旧源码、`AGENTS.md`、`.agents/skills/codex-commander/` 和完整的 `.commander/`。核对项目归属和安装差异，预览无误后执行。跨版本升级已初始化项目时，安装器在本地 recovery 下核验并保留旧入口、原 Skill、身份和配置副本。旧项目缺少 role_compactions 时读取本版岗位默认值，已有交接线、主控额度、偏好、锁定、历史身份和运行记录保留。新额度不能解除原有锁定。旧项目索引在首次获准维护时补齐，不重建身份，不批量回填或归档。
+从 v0.1.0、v0.2.0、v0.3.0、v0.4.0、v0.5.0、v0.5.1、v0.5.2、v0.5.3 或已核实的本地候选版本（v0.5.0、v0.5.2、v0.5.3 的 rc.1 与 rc.2，以及 v0.5.4-rc.1 与 v0.5.4-rc.2）升级时先结束在途写入，在项目外私有目录备份旧源码、`AGENTS.md`、`.agents/skills/codex-commander/` 和完整的 `.commander/`。核对项目归属和安装差异，预览无误后执行。跨版本升级已初始化项目时，安装器在本地 recovery 下核验并保留旧入口、原 Skill、身份和配置副本。旧项目缺少 role_compactions 时读取本版岗位默认值，已有交接线、主控额度、偏好、锁定、历史身份和运行记录保留。新额度不能解除原有锁定。旧项目索引在首次获准维护时补齐，不重建身份，不批量回填或归档。
 
 ```sh
 PROJECT="../my-project"
@@ -276,7 +278,12 @@ python3 -I -B commander.py install --upgrade --init --project "$PROJECT" --apply
 
 先检查 `doctor` 的安装版本、工作流状态，再回读 `status` 的在任身份、修订号、历史锁、在途操作和待恢复事务。旧项目缺少受管记录时核实权威任务、状态页和总览，逐文件沿用原有行政授权。合格的未锁主控可单独申请 `maintain_memory_index`，仅用于主控记忆的受管指针。已锁且在任的原主控仅可在正式停写前单独申请 `repair_indexes`，修正已有的两处指针。
 
-原接收人确已超限时，只有仍处于 `stopped` 且未释放的原主控可在单独获批后改派一次。已经开始的主控记忆事务中断后，若原人超限，必须复核真实证据并另获批准才可续办原事务。两种操作都保留历史锁。详见[执行条件与恢复步骤](skills/codex-commander/references/handoff-check.md)。
+接收人中途到限时，先核对原交接采用的证明方式和已落盘的阶段。
+
+- 按会话和已完成压缩次数发起的交接，主控和六岗都可按[中途到限](skills/codex-commander/references/handoff-check.md#中途到限)核实原指定人。用户单独批准后，`replace_exhausted` 只登记下一代的只读接收，继续原交接号。已释放的原人保持释放。
+- 原完整用量路径下，只有仍处于 `stopped` 且未释放的原主控可在原指定人实证锁定、用户单独批准后用 `reassign_receiver` 改派一次。
+
+已经开始的主控记忆事务中断后，若原人超限，必须复核真实证据并另获批准才可续办原事务。上述操作均保留历史锁。详见[执行条件与恢复步骤](skills/codex-commander/references/handoff-check.md)。
 
 ### 回退
 
@@ -289,7 +296,7 @@ python3 -I -B commander.py rollback --project "$PROJECT" --point "$POINT"
 
 repair 只处理唯一可核验的中断事务。rollback 使用升级时生成的恢复点目录名 POINT。先比较实例、安装清单、配置和非托管区。明确获准后给相应命令加 --apply，完成后运行旧版本的 doctor。升级不改写现有配置，回退要求现配置仍等于快照，保留非托管规则及新增运行记录。发现 control.json、游标或配置变化则拒绝激活旧版，只读隔离。不得删锁、卸载重装旧版绕过保护或整份回填旧数据。多事务、手改、日志缺失、旧版不识别的新历史、执行冲突先人工核对。清理中断遗留的 .commander-cleanup-* 和已恢复的 .commander-repaired-* 含私有现场，禁止提交或分发。
 
-v0.5.1、v0.5.2 与 v0.5.3的控制登记和游标格式均为 2，设置格式仍为 1。格式 1 的控制登记默认只读。已有格式 2 的登记原样保留。已存在的 control.json 随升级恢复点保留副本。显式升级前先核对真实历史和未结任务，按[迁移步骤](skills/codex-commander/references/control.md)预览 upgrade_registry 并核实摘要，旧签收不能直接放行。缺少历史位置的旧游标进入待核。先将旧汇总按授权日志重算。新旧程序集不得同时调度。写入需要本地目录互斥，安装入口的安全替换还需要硬链接支持。
+v0.5.1、v0.5.2、v0.5.3 与本版的控制登记和游标格式均为 2，设置格式仍为 1。格式 1 的控制登记默认只读。已有格式 2 的登记原样保留。已存在的 control.json 随升级恢复点保留副本。显式升级前先核对真实历史和未结任务，按[迁移步骤](skills/codex-commander/references/control.md)预览 upgrade_registry 并核实摘要，旧签收不能直接放行。缺少历史位置的旧游标进入待核。先将旧汇总按授权日志重算。新旧程序集不得同时调度。写入需要本地目录互斥，安装入口的安全替换还需要硬链接支持。
 
 规则或 Skill 有并发修改时程序保留双方，先分别导出及核实差异，未经授权不覆盖。准备阶段中断且没有事务日志时，repair 仅隔离确认尚未替换的准备目录。记忆写入未结时先预览 repair_memory，若移动旧文件后中断，restore 仅从事务中校验过的旧备份还原，不覆盖新内容。请勿手编 control.json。发现 control-conflict-*.json 时保留双方，暂停业务操作与维护，由项目负责人按原授权核实登记与在途回执。目录锁只约束使用同一协议的进程，无法保证外部编辑器的任意并发写入安全。实际客户端在途状态和旧版自由文本仍要人工核实。
 
@@ -348,7 +355,7 @@ python3 -B -m unittest discover -s tests -v
 python3 -B package.py
 ```
 
-测试使用临时项目和合成日志，覆盖安装、升级、卸载、项目隔离、阈值计算与归档判断。真实客户端的派单、自然压缩、并发重入和归档仍需在独立项目中验证。打包器按固定文件清单生成 `dist/codex-commander-0.5.3.zip` 并输出 SHA-256 和同名 `.zip.sha256` 文件。用 `shasum -a 256 -c codex-commander-0.5.3.zip.sha256` 在包所在目录验证自建发行包。GitHub 自动生成的标签源码包不适用此摘要。
+测试使用临时项目和合成日志，覆盖安装、升级、卸载、项目隔离、阈值计算与归档判断。真实客户端的派单、自然压缩、并发重入和归档仍需在独立项目中验证。打包器按固定文件清单生成 `dist/codex-commander-0.5.4.zip` 并输出 SHA-256 和同名 `.zip.sha256` 文件。用 `shasum -a 256 -c codex-commander-0.5.4.zip.sha256` 在包所在目录验证自建发行包。GitHub 自动生成的标签源码包不适用此摘要。
 
 ## 配对试验
 

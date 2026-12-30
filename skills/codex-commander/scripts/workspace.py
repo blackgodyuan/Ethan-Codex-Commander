@@ -165,7 +165,7 @@ def workflow(root):
     tx = pending(state)
     gate = "blocked" if tx or result["blocked"] or doc["schema"] != 2 else "requires_preflight"
     return dict(close=gate, handoff=gate, missing=result["missing"], errors=result["errors"],
-                classification=result.get("classification", "invalid"),
+                classification=result.get("classification", "invalid"), guidance=result.get("guidance"),
                 missing_files=result.get("missing_files", []), missing_markers=result.get("missing_markers", []),
                 stale=[p["pointer"] for p in result["preview"]], index_pending=tx,
                 step="resume_index_transaction" if tx else

@@ -100,12 +100,19 @@ def memory_binding(root, doc, cfg, d, resume):
     current = d
     observed = None
     if proof is not None:
-        fields = {"files", "tip", "policy", "latest_verified"}
+        fields = {"policy", "latest_verified"}
+        fields.update({"context"} if "context" in d else {"files", "tip"})
         require(isinstance(proof, dict) and fields <= set(proof)
                 and set(proof) <= fields | {"overlimit", "approval", "transaction"},
                 "续办只补充当前日志、末端与容量证据或超限续办批准")
         current = dict(d, **{k: proof[k] for k in fields})
-        if proof.get("overlimit") is True:
+        if proof.get("overlimit") is True and "context" in d:
+            import continuation
+            snapshot = deepcopy(doc)
+            observed = continuation.inspect(root, snapshot, current, "controller", cfg)
+            continuation.recheck(snapshot)
+            require(observed["compactions"] >= observed["cap"] > 0, "未核实原人真实次数到限")
+        elif proof.get("overlimit") is True:
             # The original approved transaction must already exist. Independently
             # recompute the crossing, without accepting a caller-supplied lock.
             from pathlib import Path
@@ -118,7 +125,10 @@ def memory_binding(root, doc, cfg, d, resume):
                     and observed.get("lock", {}) and observed["lock"]["reason"] in ("threshold", "extra_compaction"),
                     "缺少原人实际超限的最新完整证据")
     if not observed:
-        eligible(root, deepcopy(doc), current, "CTRL", cfg)
+        import continuation
+        trial = deepcopy(doc)
+        eligible(root, trial, current, "CTRL", cfg)
+        continuation.recheck(trial)
     return dict(instance=doc["instance"], thread=d["thread"], generation=d["generation"],
                 approval=d["approval"], task=d["task"], version=d["version"], evidence=d["evidence"]), observed
 
@@ -146,9 +156,11 @@ def memory_plan(state, doc, cfg, binding, request):
     row = dict(pointer="memory", file=rel, previous=previous, new=target,
                old=current["pointers"].get("memory"), scope="create" if missing else "append",
                expected=digest(memory_bytes(old, doc["instance"], target)))
+    proof = (["count-v1", request["context"], request["policy"]] if "context" in request
+             else [request["tip"], request["files"], request["policy"]])
     return dict(action=MEMORY, binding=binding, revision=doc["revision"], before=fingerprint(doc),
                 settings=fingerprint(cfg), sources={**current["sources"], rel:previous}, changes=[row],
-                target=target, proof=fingerprint([request["tip"], request["files"], request["policy"]]),
+                target=target, proof=fingerprint(proof),
                 request=request["request"])
 
 
@@ -259,6 +271,8 @@ def repair(root, doc, d, cfg, apply):
                     and (not person.get("tip") or person["tip"] == result.get("tip"))
                     and person.get("file_prefix", prefix) == prefix, "日志发生变化或存在矛盾，须重新核对")
             proofs[field] = prefix
+        from continuation import recheck
+        recheck(doc)
         proposal = plan(state, doc, cfg, binding)
         proposal["proofs"] = proofs
     key = fingerprint(proposal)

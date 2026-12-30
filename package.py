@@ -25,6 +25,8 @@ TOP = [
     "tests/test_control.py",
     "tests/test_handoff.py",
     "tests/test_handoff_053.py",
+    "tests/test_desktop_054.py",
+    "tests/test_counted.py",
     "tests/test_continuity_052.py",
     "tests/test_gates_rc2.py",
     "tests/test_maintenance_rc2.py",

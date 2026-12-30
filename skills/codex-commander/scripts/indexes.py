@@ -88,6 +88,26 @@ def required(cfg, source):
     return sorted(set(FIXED) | set(extra) | set(cfg.get("required_indexes", [])))
 
 
+def guidance(out):
+    """An inspection cannot choose a record, authorize maintenance or create a grant."""
+    kind = out["classification"]
+    if kind == "pending":
+        route, message = "resume_transaction", "保留事务和备份，原执行人核对原请求、批准与事务摘要，按原事务恢复"
+    elif kind == "unmanaged":
+        route, message = "owner_review", ("所有者列明候选并核实唯一权威结果、原件和全部必查项。"
+            "仅在原主控已锁、仍在任且正式停写前预览 bootstrap_indexes，四份差异须单独批准")
+    elif kind == "stale" and all(row["scope"] == "append_current" for row in out["preview"]):
+        route, message = "pointer_review", "核实受管权威链，停写前仅预览 repair_indexes，按差异另行审批"
+    elif kind == "current":
+        route, message = "preflight", "核对本次任务、版本、执行人和交接预检，不能据此授权"
+    else:
+        route, message = "manual_review", "保全原件，逐项核对缺失文件、受管尾段、摘要和必查项，禁止自动补写"
+    result = dict(route=route, authorized=False, remedy=message)
+    if kind == "unmanaged":
+        result["files"] = ["runs/<record>", "controller-state.md", *FIXED.values()]
+    return result
+
+
 def inspect(state, instance, cfg):
     out = dict(written=False, missing=[], errors=[], preview=[], sources={}, blocked=True,
                missing_markers=[], missing_files=[], markers=[])
@@ -145,5 +165,6 @@ def inspect(state, instance, cfg):
                              "stale" if out["preview"] else "current")
     if (state / "index-pending.json").exists() or (state / "index-pending.json").is_symlink():
         out["classification"] = "pending"
+    out["guidance"] = guidance(out)
     out["digest"] = fingerprint([instance, out["required"], sources])
     return out

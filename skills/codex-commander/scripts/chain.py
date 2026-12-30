@@ -87,29 +87,41 @@ def opened(path, stamp):
 
 
 INITIAL_PROFILE = "codex-rust-0.180.0-paginated"
+DESKTOP_PROFILE = "codex-desktop-0.180.0-alpha.5.1-paginated"
+INITIAL_PROFILES = (INITIAL_PROFILE, DESKTOP_PROFILE)
 UUID_TEXT = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 
 
-def initial_header(meta):
+def header_profile(meta):
     # SessionMeta.context_window is initial in this producer. Do not infer
     # the format by looking for a disagreement with the active window.
-    return meta.get("history_mode") == "paginated" and meta.get("cli_version") == "0.180.0"
+    if meta.get("cli_version") == "0.180.0-alpha.5.1":
+        require(meta.get("history_mode") == "paginated" and meta.get("originator") == "Codex Desktop",
+                "未核实的 Desktop 分页来源")
+        return DESKTOP_PROFILE
+    if meta.get("history_mode") == "paginated" and meta.get("cli_version") == "0.180.0":
+        return INITIAL_PROFILE
+    return None
 
 
 def rollout_ids(heads, thread):
     """Only named, single-root paginated histories. Never follow a header path."""
-    if not any(initial_header(h["payload"]) for h in heads.values()):
+    profiles = {header_profile(h["payload"]) for h in heads.values()}
+    require(len(profiles) == 1, "分页日志来源或版本混用")
+    if profiles == {None}:
         return {}
     require(re.fullmatch(UUID_TEXT, thread), "原生线程 ID 格式不符")
     ids = {}
     for path, head in heads.items():
         meta = head["payload"]
-        require(initial_header(meta) and meta.get("session_id") == thread
+        require(meta.get("session_id") == thread
                 and not meta.get("attached_thread") and "subagent_history_start_ordinal" not in meta
                 and "forked_from_ordinal_exclusive" not in meta, "异源、继承或不完整的分页历史")
         match = re.fullmatch(r"rollout-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-" + re.escape(thread)
                              + r"(?:_(" + UUID_TEXT + r"))?\.jsonl(?:\.zst)?", path.name)
         require(match, "无法核对原生物理段身份，需客户端原始文件清单")
+        if DESKTOP_PROFILE in profiles:
+            require(bool(match.group(1)) == bool(head.get("ordinal")), "首段或续段物理后缀不符")
         rid = match.group(1) or thread
         require(rid not in ids.values() and (not head.get("ordinal") or rid != thread),
                 "物理段身份重复或续段身份不明")
@@ -231,7 +243,7 @@ def arrange(paths, root, thread, instance):
             continue
         parts[sid if sid is not None else len(parts)] = (p, parent, meta.get("instance"))
     require(len({row[2] for row in parts.values()}) == 1, "段实例不一致")
-    if any(initial_header(h["payload"]) for h in heads.values()):
+    if any(header_profile(h["payload"]) for h in heads.values()):
         require(all("ordinal" in h and "segment_id" not in h["payload"] for h in heads.values()),
                 "分页日志缺少全局序号或混用显式父链")
     if any("history_base" in h["payload"] or ("ordinal" in h and h["payload"].get("segment_id") is None)
@@ -347,8 +359,8 @@ def records(paths, root, thread, cursor=None, end=None, instance=None):
                 if instance:
                     require(event["payload"].get("instance", instance) == instance, "事件实例不符")
                 require((event["type"] == "session_meta") == (pos == 1), "混入其他会话")
-                if pos == 1 and initial_header(event["payload"]):
-                    c["profile"] = INITIAL_PROFILE
+                if pos == 1:
+                    c["profile"] = header_profile(event["payload"])
                 if c.get("profile"):
                     require(event["payload"].get("session_id", thread) == thread, "跨会话事件")
                     require(not (event["type"] == "event_msg" and

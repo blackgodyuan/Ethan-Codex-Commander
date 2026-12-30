@@ -84,6 +84,9 @@ def quiet(root, doc, d, resume_indexes=False):
 
 
 def evidence(root, doc, person, cfg):
+    if "context" in person:
+        from continuation import inspect
+        return inspect(root, doc, person, "controller", cfg)
     from control import cursor
     thread = person["thread"]
     files = person.get("files")
@@ -94,6 +97,29 @@ def evidence(root, doc, person, cfg):
                 cursor(root / ".commander", doc["instance"], thread))
 
 
+def gate_reasons(out, d):
+    """Explain the existing gates. These annotations never participate in admission."""
+    step = out["next_action"]
+    causes = {"approval" if b["code"] == "approval_required" else "evidence"
+              for b in out["blockers"]}
+    def explain(gate, phase=True):
+        if out[gate]:
+            return []
+        return sorted(causes) + ([] if phase else ["phase"])
+
+    received = out["phase"] not in ("active", "stopped")
+    released = out["phase"] in ("released", "confirming", "complete")
+    execute = explain("execution_ready", bool(step))
+    if any(v != d.get(k) for k, v in out.get("executor", {}).items()):
+        execute.append("executor")
+    elif out["execution_blockers"]:
+        execute.append("step_receipt")
+    return dict(can_stop=explain("can_stop"), can_receive=explain("can_receive"),
+                can_yield=explain("can_yield", received), can_switch=explain("can_switch", released),
+                execution_ready=execute, formal_stop_ready=execute if step == "stop" else ["phase"])
+
+
+
 def check(root, doc, d, cfg, formal=False):
     from control import eligible, remember, seven, nonempty
     t = doc["transfers"].get(d["handoff"])
@@ -101,13 +127,20 @@ def check(root, doc, d, cfg, formal=False):
     out = dict(phase=phase, revision=doc["revision"], next_action=NEXT[phase], applied=False,
                written=False, eligible=False, locks=doc["locks"], blockers=[], indexes=None)
     errors = out["blockers"]
-    def issue(stage, owner, where, why, remedy):
-        details = {}
+    def issue(stage, owner, where, why, remedy, code="evidence_required"):
+        details = dict(code=code)
         if where in ("origin", "receiver") and where in out:
             item = out[where]
-            details = {k: item.get(k) for k in ("check_at", "last_verified_usage", "first_gap", "gap_field", "pending_response")}
-            if item.get("missing_usage") or item.get("pending_response"):
+            details.update({k: item.get(k) for k in ("check_at", "last_verified_usage", "first_gap",
+                            "gap_field", "missing_usage", "pending_response")})
+            if code == "evidence_required" and item.get("reason_code"):
+                details["code"] = item["reason_code"]
                 remedy = item["remedy"]
+        if where == "current_indexes" and out["indexes"]:
+            status = out["indexes"]["classification"]
+            details["code"] = "index_" + (status if status != "current" else "binding_conflict")
+            if phase == "active" and status != "current":
+                remedy = out["indexes"]["guidance"]["remedy"]
         errors.append(dict(stage=stage, owner=owner, source=where, reason=str(why), remedy=remedy, **details))
 
     try:
@@ -117,8 +150,19 @@ def check(root, doc, d, cfg, formal=False):
         out["maintenance"] = str(exc)
     try:
         out["appointment"] = appointment(doc, d, t)
+        if t:
+            require(bool(t.get("counted")) == ("context" in d["receiver"]), "接收核验方式发生变化")
+        if "context" in d["receiver"]:
+            require(not d.get("high_risk"), "高风险交接保留原证据要求")
+            if d["origin"]["thread"] in doc.get("contexts", {}):
+                require("context" in d["origin"], "沿用已绑定的原人日志清单")
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
-        issue("stop", "双方", "control.json", exc, "回读原交接号、在任、下一代与用户指定范围")
+        approval = (d.get("approval") and all(d.get(k) is True for k in
+                    ("authorized", "authority_verified", "receiver_authorized")) and
+                    all(isinstance(d.get(k), dict) and d[k].get("authority_verified") is True
+                        for k in ("origin", "receiver")))
+        issue("stop", "双方", "control.json", exc, "回读原交接号、在任、下一代与用户指定范围",
+              "appointment_invalid" if approval else "approval_required")
     try:
         quiet(root, doc, d)
     except (ValueError, KeyError, TypeError) as exc:
@@ -136,13 +180,19 @@ def check(root, doc, d, cfg, formal=False):
             origin_only = (name == "origin" and was_locked and not person.get("tip")
                            and readout.get("file_prefix") and person.get("file_prefix") == readout["file_prefix"])
             require(readout.get("chain") == "verified_prefix" and readout.get("window_chain") == "verified"
-                    and not readout.get("window_conflict")
-                    and person.get("file_prefix", readout["file_prefix"]) == readout["file_prefix"]
+                    and not readout.get("window_conflict"), readout.get("reason") or "链未核实")
+            structural = "context" in person
+            if name == "origin" and was_locked and not person.get("tip") and not origin_only and not structural:
+                issue(stage, owner, name, "已锁原人尚未核实本次有效前缀",
+                      "对照原始清单和最新末端独立核对 origin.file_prefix，仅用于原人移交，禁止代替接收人 tip",
+                      "origin_prefix_required")
+                continue
+            require(person.get("file_prefix", readout["file_prefix"]) == readout["file_prefix"]
                     and person.get("latest_verified") is True and
-                    (origin_only or (person.get("tip") and person["tip"] == readout.get("tip"))),
+                    (structural or origin_only or (person.get("tip") and person["tip"] == readout.get("tip"))),
                     readout.get("reason") or "缺最新末端证据")
             if name == "receiver":
-                require(not readout.get("missing_usage"), "接收人存在未核实的历史用量缺口")
+                require(structural or not readout.get("missing_usage"), "接收人存在未核实的历史用量缺口")
                 shadow = deepcopy(doc)
                 shadow["_save"] = False
                 shadow["seats"]["CTRL"].update(thread=thread, generation=person["generation"], status="active")
@@ -166,6 +216,12 @@ def check(root, doc, d, cfg, formal=False):
     except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
         issue((NEXT[phase] or "confirm") if t else "take/confirm", "原主控与用户", "current_indexes", exc,
               "先核实权威结论和实际索引，正式停写后禁止修写")
+    if not formal:
+        from continuation import recheck
+        try:
+            recheck(doc)
+        except (ValueError, OSError) as exc:
+            issue("stop", "双方", "inventory", exc, "重新核对最新活动")
     stages = {x["stage"] for x in errors}
     out["can_stop"] = "stop" not in stages
     out["can_receive"] = out["can_stop"] and "receive" not in stages and (not t or not errors)
@@ -188,6 +244,7 @@ def check(root, doc, d, cfg, formal=False):
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             out["execution_blockers"].append(dict(stage=step, reason=str(exc)))
     out["formal_stop_ready"] = out["execution_ready"] and phase == "active"
+    out["gate_reasons"] = gate_reasons(out, d)
     out["resume"] = NEXT[phase] if out["ready"] else None
     if phase == "stopped" and "receive" in stages:
         out.update(recovery="verify_receiver", remedy="保持停写与原任命，补齐真实证据后原号预检")
@@ -211,7 +268,7 @@ def reassign(root, doc, d, cfg, apply):
     current = doc["transfers"][d["handoff"]]
     original = current["appointment"]
     previous = d["previous_receiver"]
-    require(current["seat"] == d["seat"] == "CTRL" and current["phase"] == "stopped"
+    require(not current.get("counted") and current["seat"] == d["seat"] == "CTRL" and current["phase"] == "stopped"
             and "receiver" not in current and "reassignment" not in current
             and d["thread"] == current["old"] and d["generation"] == current["generation"]
             and previous == original["receiver"] == current["next_owner"] and previous in doc["locks"]
@@ -253,3 +310,95 @@ def reassign(root, doc, d, cfg, apply):
         for field in ("origin", "receiver"):
             remember(doc, d[field]["thread"], report[field])
     return dict(phase="stopped", transaction=digest, plan=plan, eligible=False, next_action="receive")
+
+
+def replace_exhausted(root, doc, d, cfg, apply):
+    """Substitute a newly approved read-only receipt. Never enable a seat here."""
+    import continuation
+    from control import fresh, nonempty, remember, seven
+
+    nonempty(d, "evidence", "reason")
+    key, role = d["handoff"], d["seat"]
+    tx, seat = doc["transfers"][key], doc["seats"][role]
+    phase = tx["phase"]
+    require(doc["enabled"] and not seat["temporary"] and tx["seat"] == seat["role"] == role
+            and tx.get("counted") and phase in ("stopped", "received", "released", "confirming")
+            and not d.get("high_risk"), "仅恢复按次数核实的未完成常驻交接")
+    prior, nxt, origin = d["previous_proof"], d["receiver"], d["origin"]
+    bound = tx["appointment"]
+    previous = bound["receiver"]
+    require(tx["next_owner"] == prior["thread"] == previous and
+            prior["generation"] == bound["new_generation"] and
+            (phase == "stopped" or (tx["receiver"] == previous and tx["new_generation"] == prior["generation"])),
+            "待替换的任命已变")
+    require(origin["thread"] == tx["old"] and origin["generation"] == tx["generation"]
+            and seat["status"] == ("stopped" if phase == "received" else phase)
+            and all(seat[k] == (prior if phase == "confirming" else origin)[k] for k in ("thread", "generation")),
+            "原人、候选或当前阶段不一致")
+    require(d["thread"] == nxt["thread"] == d["next_owner"] and d["generation"] == nxt["generation"]
+            and d["generation"] == "%s-%03d" % (role, int(prior["generation"].split("-")[-1]) + 1)
+            and d["thread"] != previous and d.get("receiver_authorized") is True
+            and d.get("inflight_checked") is True, "仅新指定的唯一接收人可只读接收")
+    require(all(d[k] == tx[k] for k in ("approval", "task", "version", "boundaries", "rollback"))
+            and doc.get("latest", {}).get(d["task"], d["version"]) == d["version"]
+            and fingerprint(cfg) == tx["policy_digest"], "原范围、版本、授权或配置变化")
+    fresh(doc, nxt["thread"])
+    reserved = [s["generation"] for s in doc["seats"].values() if s["role"] == role]
+    reserved += [x["new_generation"] for x in doc["transfers"].values() if "new_generation" in x]
+    require(d["generation"] not in reserved, "同岗代次已占用")
+    seven(d)
+    nonempty(d["references"], *QUESTIONS)
+    quiet(root, doc, d)
+    actual = indexes.inspect(root / ".commander", doc["instance"], cfg)
+    ledger.verify_indexes(root, d, cfg, actual)
+    require(tx["index_digest"] == (actual["digest"] if role == "CTRL" else fingerprint(d["index"])),
+            "原交接索引变化")
+    if role in ("QA", "REV"):
+        entry = doc.get("candidates", {}).get(ledger.key(d))
+        require(d.get("independent") is True and isinstance(d["implementers"], list)
+                and nxt["thread"] not in d["implementers"]
+                and (not entry or nxt["thread"] not in entry["base"]["implementers"]), "接收人须独立")
+    kind = "controller" if role == "CTRL" else role
+    # Do not persist a trial, even if a later approval or evidence check fails.
+    a = evidence(root, doc, origin, cfg) if role == "CTRL" else continuation.inspect(root, doc, origin, kind, cfg)
+    require(a.get("chain") == "verified_prefix" and a.get("window_chain") == "verified"
+            and origin.get("identity_verified") is True and origin.get("authority_verified") is True
+            and origin.get("latest_verified") is True
+            and ("context" in origin or (origin.get("tip") and origin["tip"] == a.get("tip"))
+                 or (origin["thread"] in doc["locks"] and origin.get("file_prefix") == a.get("file_prefix"))),
+            "须保留原人有效交接依据")
+    exhausted = continuation.inspect(root, doc, prior, kind, cfg)
+    require(exhausted["compactions"] >= exhausted["cap"] > 0, "缺证、低余量或待恢复不能改派")
+    current = continuation.inspect(root, doc, nxt, kind, cfg)
+    continuation.local(dict(nxt, action="accept", task=d["task"], version=d["version"]), seat, current)
+    plan = dict(instance=doc["instance"], revision=doc["revision"], handoff=key, phase=phase,
+                previous=bound, count=exhausted["compactions"], index=actual["digest"],
+                proofs=[v["file_prefix"] for v in (a, exhausted, current)],
+                request=fingerprint({k: v for k, v in d.items() if k not in
+                                     ("transaction", "reassignment_approval", "user_request")}))
+    digest = fingerprint(plan)
+    released = phase in ("released", "confirming")
+    result = dict(eligible=False, transaction=digest, next_action="take" if released else "yield")
+    if not apply:
+        return dict(result, plan=plan, phase=phase)
+    nonempty(d, "reassignment_approval")
+    approval = d["reassignment_approval"]
+    require(d.get("user_request") is True and approval != d["approval"] and d.get("transaction") == digest
+            and all(r["approval"] != approval for r in doc.get("retired", {}).values()),
+            "须用户独立确认本次替换和预览摘要")
+    for person, value in ((origin, a), (prior, exhausted), (nxt, current)):
+        remember(doc, person["thread"], value)
+    doc.setdefault("retired", {})[previous] = dict(plan=plan, approval=approval, transaction=digest,
+                                                    receipt=tx.get("receipt"), replacement=d["thread"])
+    tx["appointment"] = dict(bound, receiver=d["thread"], new_generation=d["generation"])
+    if role == "CTRL":
+        # A pre-stop pointer repair remains bound to the FIRST designation.
+        # Each later replacement has its own approval and receipt in retired.
+        tx.setdefault("reassignment", dict(previous=bound, approval=approval, transaction=digest))
+        tx["appointment"]["next_owner"] = d["thread"]
+    # A released origin stays released. In particular it never regains a grant.
+    seat.update(thread=tx["old"], generation=tx["generation"], status="released" if released else "stopped")
+    tx.update(next_owner=d["thread"], receiver=d["thread"], new_generation=d["generation"],
+              receipt=d["evidence"], phase="released" if released else "received")
+    tx.setdefault("references", {})["receive"] = d["references"]
+    return dict(result, phase=tx["phase"])
